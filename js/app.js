@@ -72,7 +72,9 @@
   /** 목록 종류와 id 로 그림 주소를 만든다. 그림이 없는 종류면 빈 글. */
   function iconUrl(list, value) {
     const name = listName(list);
+    if (Array.isArray(name)) return name; // 목록을 직접 넘긴 경우
     if (name !== 'items' && name !== 'blocks' && name !== 'entities') return '';
+    value = String(value).replace(/^minecraft:/, '');
     const version = state.project.version === '26.2' ? '26.2' : '1.21.11';
     // 생명체는 따로 그림이 없어서 생성 알 그림으로 대신한다.
     const file = name === 'entities' ? value + '_spawn_egg' : value;
@@ -518,11 +520,13 @@
     const kinds = [
       ['vanilla', '기본 조건 (플러그인 없이 동작)'],
       ['plugin', '플러그인 조건'],
+      ['full', '전체 항목 (모든 세부 조건을 버튼으로)'],
       ['raw', '직접 입력 (json)'],
     ];
     let body;
     if (c.kind === 'plugin') body = pluginBody(c);
     else if (c.kind === 'raw') body = rawBody(c);
+    else if (c.kind === 'full') body = fullBody(c);
     else body = vanillaBody(c);
 
     return h('div', { class: 'criterion ' + c.kind },
@@ -545,6 +549,22 @@
         ? h('div', { class: 'grid', style: 'margin-top:12px' }, preset.fields.map((f) => presetField(c, f)))
         : null,
       extrasBlock(c),
+      h('div', { class: 'to-full' },
+        h('button', {
+          type: 'button', class: 'small',
+          onclick: () => {
+            try {
+              const version = AM.targets(state.project)[0];
+              c.full = AM.criterionJson(c, version);
+              c.fullFormat = version;
+              c.kind = 'full';
+              rerender();
+            } catch (e) {
+              notice('전체 항목으로 펼칠 수 없습니다.', [e.message]);
+            }
+          },
+        }, '전체 항목으로 펼쳐서 더 고치기'),
+        h('span', { class: 'hint' }, '지금까지 채운 내용을 그대로 옮겨, 게임이 받는 모든 세부 항목을 버튼으로 넣을 수 있게 합니다.')),
       h('details', { open: !!String(c.extra || '').trim() },
         h('summary', null, '추가 조건 직접 적기 (json, 고급)'),
         field('conditions 에 덧붙일 내용', h('textarea', {
@@ -619,6 +639,253 @@
     if (statType === 'killed' || statType === 'killed_by') return 'entities';
     if (statType === 'mined') return 'blocks';
     return statType === 'custom' ? '' : 'items';
+  }
+
+  // ── 전체 항목 편집 ───────────────────────────────────────
+  // 게임의 json 규격(schema.js)을 읽어, 그 자리에 넣을 수 있는 항목을 전부 버튼으로 내놓는다.
+
+  const T = AM.tools;
+  /** 규격의 id 종류 → ids.js 의 목록 이름 */
+  const REG_LISTS = {
+    item: 'items', block: 'blocks', entity_type: 'entities', 'worldgen/biome': 'biomes',
+    'worldgen/structure': 'structures', mob_effect: 'effects', enchantment: 'enchantments', potion: 'potions',
+  };
+  /** 항목 이름의 우리말 풀이. 없는 것은 영어 이름 그대로 보인다. */
+  const KO = {
+    trigger: '무엇을 하면', conditions: '세부 조건', player: '플레이어', entity: '대상 생명체', item: '아이템', items: '아이템',
+    type: '종류', count: '개수', min: '최소', max: '최대', flags: '상태', equipment: '장비', location: '있는 곳',
+    distance: '거리', effects: '걸린 효과', vehicle: '타고 있는 것', passenger: '태우고 있는 것', stepping_on: '밟고 있는 곳',
+    targeted_entity: '노리는 대상', team: '팀', nbt: 'nbt', slots: '보관함 칸', movement: '움직임',
+    periodic_tick: '주기 (틱)', movement_affected_by: '움직임에 영향 주는 곳', components: '구성 요소 (정확히 일치)',
+    predicates: '구성 요소 조건', type_specific: '종류별 조건', killing_blow: '마지막 일격', damage: '피해',
+    dealt: '준 피해', taken: '받은 피해', blocked: '막아냄', source_entity: '피해를 준 생명체', direct_entity: '직접 닿은 것',
+    tags: '태그', id: 'id', expected: '해당해야 함', is_direct: '직접 공격', block: '블록', blocks: '블록', fluid: '액체',
+    fluids: '액체', state: '블록 상태', light: '밝기', position: '좌표', dimension: '차원', biomes: '생물 군계',
+    structures: '구조물', smokey: '모닥불 연기 속', can_see_sky: '하늘이 보임', x: 'x', y: 'y', z: 'z',
+    absolute: '직선 거리', horizontal: '수평 거리', is_on_fire: '불붙음', is_sneaking: '웅크림', is_sprinting: '달림',
+    is_swimming: '헤엄침', is_baby: '새끼', is_on_ground: '땅에 있음', is_flying: '날고 있음', is_in_water: '물속',
+    is_fall_flying: '겉날개 활공', mainhand: '주로 쓰는 손', offhand: '반대 손', head: '머리', chest: '가슴',
+    legs: '다리', feet: '발', body: '몸통', saddle: '안장', gamemode: '게임 모드', level: '레벨', stats: '통계',
+    recipes: '제작법', advancements: '도전과제', looking_at: '바라보는 대상', input: '누르고 있는 키', food: '허기',
+    stat: '대상', value: '값', amplifier: '효과 세기', duration: '지속 시간 (틱)', ambient: '주변 효과', visible: '입자 보임',
+    enchantments: '마법 부여', levels: '레벨', condition: '조건 종류', predicate: '조건 내용', terms: '하위 조건들',
+    term: '뒤집을 조건', raining: '비', thundering: '천둥', period: '주기 (틱)', clock: '시계', chance: '확률',
+    scores: '점수', name: '이름', inverse: '반대로', offsetX: 'x 옮김', offsetY: 'y 옮김', offsetZ: 'z 옮김',
+    properties: '속성', source: '원인', from: '떠난 곳', to: '도착한 곳', child: '새끼', parent: '부모', partner: '짝',
+    villager: '주민', zombie: '좀비 주민', projectile: '발사체', signal_strength: '신호 세기', victims: '당한 대상들',
+    unique_entity_types: '서로 다른 종류 수', fired_from_weapon: '쏜 무기', bystander: '근처에 있던 것', lightning: '번개',
+    rod: '낚싯대', delta: '변화량', durability: '내구도', num_bees_inside: '벌의 수', recipe_id: '제작법 id',
+    recipe: '제작법', ingredients: '재료', loot_table: '전리품 표', potion: '물약', start_position: '출발 좌표',
+    cause: '원인', forward: '앞', backward: '뒤', left: '왼쪽', right: '오른쪽', jump: '점프', sneak: '웅크리기',
+    sprint: '달리기', speed: '속력', horizontal_speed: '수평 속력', vertical_speed: '수직 속력', fall_distance: '낙하 거리',
+    size: '크기', blocks_set_on_fire: '불붙인 블록 수', entity_struck: '맞은 대상', in_open_water: '트인 물', variant: '변종',
+    has_raid: '습격 중', is_captain: '대장', sheared: '털 깎임', color: '색', range: '범위', saturation: '포화도',
+    entity_type: '생명체 종류', entity_tags: '생명체 태그', any: '아무거나', all: '모두', none: '없음',
+  };
+  const koKey = (key) => {
+    const bare = String(key).replace(/^minecraft:/, '').replace(/^type_specific\//, '종류별: ');
+    const word = KO[bare.replace(/^종류별: /, '')];
+    return word ? word + ' (' + bare + ')' : bare;
+  };
+
+  function fullBody(c) {
+    if (!c.full || typeof c.full !== 'object') c.full = { trigger: 'minecraft:impossible' };
+    const want = AM.targets(state.project)[0];
+    // 26.2 만 만드는 팩에서는 그 버전 모양으로 바꿔서 편집한다.
+    if (want === '26.2' && (c.fullFormat || '1.21.11') === '1.21.11') {
+      c.full = T.toNewer(T.of('1.21.11'), AM.rootOf('1.21.11', 'criterion'), c.full);
+      c.fullFormat = '26.2';
+    }
+    const format = c.fullFormat || '1.21.11';
+    const S = T.of(format);
+    // 편집 칸을 먼저 만든다. (만드는 동안 꼭 있어야 하는 항목이 채워진다)
+    const before = JSON.stringify(c.full);
+    const tree = editNode(S, AM.rootOf(format, 'criterion'), c.full, (v) => { c.full = v; }, null, 0);
+    // 채워진 것이 있으면 저장하고 목록·미리보기도 맞춘다.
+    if (JSON.stringify(c.full) !== before) setTimeout(touch, 0);
+    const errs = T.validate(S, AM.rootOf(format, 'criterion'), c.full);
+    return [
+      h('p', { class: 'hint' }, format + ' 규격 기준입니다. "+ 항목 넣기"에서 그 자리에 넣을 수 있는 것을 모두 고를 수 있습니다.'
+        + (format !== want ? ' (지금 팩의 기본 버전과 다른 모양으로 저장된 조건입니다)' : '')
+        + (AM.targets(state.project).length > 1 ? ' 26.2 용 파일은 자동으로 바꿔서 함께 만듭니다.' : '')),
+      h('div', { class: 'tree' }, tree),
+      errs.length
+        ? h('div', { class: 'tree-errors' }, errs.slice(0, 5).map((e) => h('p', null, '확인 필요 — ' + e)))
+        : null,
+    ];
+  }
+
+  /** 자료형의 짧은 이름. 여러 모양 중 고르는 상자에 쓴다. */
+  function shapeName(S, node, ctx) {
+    const n = T.resolve(S, node, ctx);
+    if (n.k === 'struct') return '세부 항목 { }';
+    if (n.k === 'list') return '여러 개 [ ]';
+    if (n.k === 'str') return n.id ? '이름 하나 (id)' : '글';
+    if (n.k === 'num') return '숫자';
+    if (n.k === 'bool') return '예 / 아니오';
+    if (n.k === 'enum') return '정해진 값 중 하나';
+    if (n.k === 'lit') return String(n.v);
+    return 'json 직접 입력';
+  }
+
+  /** 값 하나의 편집 칸. set 으로 바뀐 값을 돌려준다. */
+  function editNode(S, node, value, set, ctx, depth) {
+    const n = T.resolve(S, node, ctx);
+    if (depth > 40) return h('span', { class: 'hint' }, '(너무 깊습니다)');
+    switch (n.k) {
+      case 'union': {
+        const index = T.memberIndex(S, n, value, ctx);
+        const seen = {};
+        const options = n.m.map((m, i) => {
+          let label = shapeName(S, m, ctx);
+          seen[label] = (seen[label] || 0) + 1;
+          if (seen[label] > 1) label += ' ' + seen[label];
+          return [String(i), label];
+        });
+        const picker = dropdown(() => String(index), (v) => { set(T.defaultValue(S, n.m[Number(v)], ctx)); }, options, { rerender: true });
+        return h('div', { class: 'tree-union' }, h('div', { class: 'tree-shape' }, picker),
+          editNode(S, n.m[index], value, set, ctx, depth + 1));
+      }
+      case 'struct':
+        return editStruct(S, n, value, set, ctx, depth);
+      case 'list': {
+        const list = Array.isArray(value) ? value : [];
+        if (list !== value) set(list);
+        return h('div', { class: 'tree-list' },
+          list.map((item, i) => h('div', { class: 'tree-row' },
+            h('div', { class: 'tree-key' }, (i + 1) + '번째',
+              h('button', { type: 'button', class: 'small danger', onclick: () => { list.splice(i, 1); rerender(); } }, '빼기')),
+            h('div', { class: 'tree-val' }, editNode(S, n.t, item, (v) => { list[i] = v; }, ctx, depth + 1)))),
+          h('button', {
+            type: 'button', class: 'small',
+            onclick: () => { list.push(T.defaultValue(S, n.t, ctx)); rerender(); },
+          }, '+ 하나 추가'));
+      }
+      case 'str': {
+        // 다른 항목의 모양을 정하는 값일 수 있어, 다 고치고 나면 화면을 다시 그린다.
+        const input = h('input', {
+          type: 'text', value: typeof value === 'string' ? value : '', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
+          placeholder: n.id ? n.id : '',
+          oninput: (e) => { set(e.target.value); touch(); },
+          onchange: () => rerender(),
+        });
+        if (n.id === 'trigger_type') {
+          // 무엇을 하면: 우리말 이름으로 고른다.
+          const seen = new Set();
+          const options = [];
+          for (const p of Object.values(AM.PRESETS)) {
+            if (seen.has(p.trigger)) continue;
+            seen.add(p.trigger);
+            options.push(['minecraft:' + p.trigger, (p.trigger === 'tick' ? '매 틱 (조건을 채우면 달성)' : p.label) + ' — ' + p.trigger]);
+          }
+          const current = String(value || '').includes(':') ? value : 'minecraft:' + value;
+          return dropdown(() => current, (v) => { set(v); }, options, { rerender: true });
+        }
+        if (!n.id) return input;
+        const list = REG_LISTS[n.id] || S.reg[n.id];
+        return list ? withSuggestions(input, list, false) : input;
+      }
+      case 'enum':
+        return dropdown(() => String(value), (v) => { set(n.v.find((x) => String(x) === v)); },
+          n.v.map((x) => [String(x), String(x)]), { rerender: true });
+      case 'lit':
+        if (value !== n.v) set(n.v);
+        return h('span', { class: 'tree-fixed' }, String(n.v));
+      case 'bool':
+        return dropdown(() => String(value === true), (v) => { set(v === 'true'); }, [['true', '예'], ['false', '아니오']], {});
+      case 'num':
+        return h('input', {
+          type: 'text', inputmode: 'decimal', value: typeof value === 'number' ? String(value) : '',
+          placeholder: (n.min !== undefined ? n.min + ' 이상' : '숫자') + (n.max !== undefined ? ', ' + n.max + ' 이하' : ''),
+          oninput: (e) => {
+            const v = Number(e.target.value);
+            if (e.target.value.trim() !== '' && Number.isFinite(v)) { set(v); touch(); }
+          },
+        });
+      default: {
+        const area = h('textarea', {
+          spellcheck: 'false', style: 'min-height:70px',
+          value: JSON.stringify(value === undefined ? {} : value, null, 2),
+          oninput: (e) => {
+            try {
+              set(JSON.parse(e.target.value));
+              area.classList.remove('bad');
+              touch();
+            } catch (err) {
+              area.classList.add('bad');
+            }
+          },
+        });
+        return h('div', null, area, h('p', { class: 'hint' }, '이 자리는 정해진 칸이 없어 json 으로 적습니다.'));
+      }
+    }
+  }
+
+  function editStruct(S, n, value, set, ctx, depth) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      value = T.defaultValue(S, n, ctx);
+      set(value);
+    }
+    const fields = T.fieldsOf(S, n, value, ctx);
+    // 꼭 있어야 하는 항목은 비어 있으면 채워 둔다.
+    for (const f of fields.fixed) {
+      if (!f.o && !(f.key in value)) value[f.key] = T.defaultValue(S, f.t, { obj: value, key: f.key, parent: ctx });
+    }
+    const row = (key, type, removable) => h('div', { class: 'tree-row' },
+      h('div', { class: 'tree-key' }, koKey(key),
+        removable
+          ? h('button', { type: 'button', class: 'small danger', onclick: () => { delete value[key]; rerender(); } }, '빼기')
+          : null),
+      h('div', { class: 'tree-val' },
+        editNode(S, type, value[key], (v) => { value[key] = v; }, { obj: value, key: key, parent: ctx }, depth + 1)));
+
+    const rows = [];
+    const known = new Set(fields.fixed.map((f) => f.key));
+    for (const f of fields.fixed) if (f.key in value) rows.push(row(f.key, f.t, !!f.o));
+    for (const key of Object.keys(value)) {
+      if (known.has(key)) continue;
+      const map = fields.maps.find((m) => T.keyFits(S, m.mk, key));
+      rows.push(row(key, map ? map.t : { k: 'any' }, true));
+    }
+
+    const absent = fields.fixed.filter((f) => f.o && !(f.key in value));
+    const adders = [];
+    if (absent.length) {
+      adders.push(dropdown(() => '', (key) => {
+        if (!key) return;
+        const f = absent.find((x) => x.key === key);
+        value[key] = T.defaultValue(S, f.t, { obj: value, key: key, parent: ctx });
+      }, [['', '+ 항목 넣기 (' + absent.length + '가지)']].concat(absent.map((f) => [f.key, koKey(f.key)])), { rerender: true }));
+    }
+    // 이름을 직접 정하는 항목 (예: 효과별 조건, 26.2 의 생명체 조건)
+    for (const map of fields.maps) {
+      const keyNode = T.resolve(S, map.mk, ctx);
+      const names = keyNode.k === 'str' && keyNode.id ? (REG_LISTS[keyNode.id] || S.reg[keyNode.id]) : null;
+      const add = (raw) => {
+        let key = String(raw || '').trim();
+        if (!key) return;
+        if (keyNode.k === 'str' && keyNode.id && !key.includes(':') && !key.startsWith('#')) key = 'minecraft:' + key;
+        if (key in value) return;
+        value[key] = T.defaultValue(S, map.t, { obj: value, key: key, parent: ctx });
+        rerender();
+      };
+      if (Array.isArray(names) && names.length <= 40) {
+        const left = names.filter((x) => !('minecraft:' + x in value) && !(x in value));
+        if (left.length) {
+          adders.push(dropdown(() => '', (key) => { if (key) add(key); },
+            [['', '+ 항목 넣기 (' + left.length + '가지)']].concat(left.map((x) => [x, koKey(x)])), { rerender: true }));
+        }
+      } else {
+        const input = h('input', {
+          type: 'text', placeholder: '넣을 이름' + (keyNode.id ? ' (' + keyNode.id + ')' : ''), spellcheck: 'false', autocomplete: 'off',
+          onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); add(input.value); } },
+        });
+        adders.push(h('div', { class: 'tree-mapadd' },
+          names ? withSuggestions(input, names, false) : input,
+          h('button', { type: 'button', class: 'small', onclick: () => add(input.value) }, '+ 넣기')));
+      }
+    }
+    return h('div', { class: 'tree-struct' }, rows, adders.length ? h('div', { class: 'tree-add' }, adders) : null);
   }
 
   function rawBody(c) {
@@ -757,6 +1024,40 @@
       h('div', { id: 'preview' }));
   }
 
+  /** 파일 이름, 복사 버튼, 내용. */
+  function codeBlock(name, code) {
+    const button = h('button', {
+      type: 'button', class: 'small copy',
+      onclick: () => copyText(code).then(
+        () => { button.textContent = '복사됨'; setTimeout(() => { button.textContent = '복사'; }, 1500); },
+        () => { button.textContent = '복사 실패'; }),
+    }, '복사');
+    return h('div', { class: 'code-block' },
+      h('div', { class: 'code-head' }, h('div', { class: 'file-name' }, name), button),
+      h('pre', null, code));
+  }
+
+  function copyText(value) {
+    if (navigator.clipboard && window.isSecureContext) {
+      // 브라우저가 거부하면 옛 방식으로 한 번 더 해 본다.
+      return navigator.clipboard.writeText(value).catch(() => legacyCopy(value));
+    }
+    return legacyCopy(value);
+  }
+
+  /** 파일을 직접 열었을 때(file://) 등 새 방식이 안 되는 곳을 위한 옛 방식. */
+  function legacyCopy(value) {
+    return new Promise((resolve, reject) => {
+      const area = h('textarea', { value: value, style: 'position:fixed; top:0; left:0; opacity:0' });
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      if (ok) resolve();
+      else reject(new Error('복사할 수 없습니다.'));
+    });
+  }
+
   function renderPreview() {
     const box = $('preview');
     const adv = current();
@@ -764,12 +1065,17 @@
     const project = state.project;
     const blocks = [];
     try {
-      blocks.push(h('div', { class: 'file-name' }, 'data/' + project.namespace + '/advancement/' + adv.path + '.json'));
-      blocks.push(h('pre', null, JSON.stringify(AM.advancementJson(project, adv), null, 2)));
+      const path = 'data/' + project.namespace + '/advancement/' + adv.path + '.json';
+      const versions = AM.targets(project);
+      const main = JSON.stringify(AM.advancementJson(project, adv, versions[0]), null, 2);
+      blocks.push(codeBlock(path, main));
+      if (versions.length > 1) {
+        const other = JSON.stringify(AM.advancementJson(project, adv, versions[1]), null, 2);
+        if (other !== main) blocks.push(codeBlock(AM.OVERLAY_DIR + '/' + path + ' (26.2 에서는 이 파일이 대신 쓰임)', other));
+      }
       const rules = adv.criteria.filter((c) => c.kind === 'plugin').map((c) => AM.ruleJson(project, adv, c));
       if (rules.length) {
-        blocks.push(h('div', { class: 'file-name' }, AM.LINK_FILE + ' 중 이 도전과제의 규칙 (플러그인이 읽음)'));
-        blocks.push(h('pre', null, JSON.stringify(rules, null, 2)));
+        blocks.push(codeBlock(AM.LINK_FILE + ' 중 이 도전과제의 규칙 (플러그인이 읽음)', JSON.stringify(rules, null, 2)));
       }
     } catch (e) {
       blocks.length = 0;
@@ -829,7 +1135,9 @@
   }
 
   function download() {
-    const problems = AM.validate(state.project);
+    const found = AM.validate(state.project);
+    const warnings = found.filter((p) => p.warn);
+    const problems = found.filter((p) => !p.warn);
     if (problems.length) {
       notice('아래 ' + problems.length + '가지를 고친 뒤 다시 눌러 주세요.', problems.map((p) =>
         p.uid
@@ -845,6 +1153,10 @@
       lines.push('플러그인 조건이 들어 있습니다. 서버에 AdvancementMaker 플러그인이 있어야 그 조건이 달성됩니다.');
       lines.push('데이터팩을 바꾼 뒤에는 /advmaker reload 로 연결 규칙도 다시 불러오세요.');
     }
+    if (files.some((f) => f.path.startsWith(AM.OVERLAY_DIR + '/'))) {
+      lines.push('26.2 에서 모양이 달라지는 도전과제는 ' + AM.OVERLAY_DIR + ' 폴더에 그 버전용 파일을 함께 넣었습니다. 게임이 버전에 맞는 쪽을 알아서 씁니다.');
+    }
+    warnings.forEach((w) => lines.push('참고: ' + w.text));
     notice(name + ' 을 내려받았습니다. (파일 ' + files.length + '개)', lines, true);
   }
 

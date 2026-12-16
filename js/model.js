@@ -23,6 +23,21 @@
   // 바닐라 조건 정의와 값 다듬기 도구는 presets.js 에 있다.
   const presets = typeof module !== 'undefined' && module.exports ? require('./presets.js') : root.AMPresets;
   const { PRESETS, id, list, num, clean } = presets;
+  // 게임의 json 규격으로 검사하고, 버전에 맞는 모양으로 바꾸는 도구.
+  const tools = typeof module !== 'undefined' && module.exports ? require('./schema-tools.js') : root.AMSchemaTools;
+  const OLD = '1.21.11';
+  const NEW = '26.2';
+  /** 두 버전을 함께 지원할 때 26.2 전용 파일을 두는 폴더. */
+  const OVERLAY_DIR = 'v26_2';
+
+  /** 이 팩이 만들어야 하는 버전들. 첫 번째가 기본이다. */
+  function targets(project) {
+    if (project.version === NEW) return [NEW];
+    if (project.version === OLD) return [OLD];
+    return [OLD, NEW];
+  }
+
+  const rootOf = (version, name) => ({ k: 'ref', n: tools.of(version).roots[name] });
 
   /** 플러그인이 지켜보는 사건들. target 은 "대상" 입력칸의 이름, value 는 값의 뜻. */
   const EVENTS = {
@@ -112,6 +127,9 @@
       },
       showProgress: true,
       extras: [],
+      // 전체 항목 편집: 조건 json 그대로. fullFormat 은 그 json 이 어느 버전 모양인지.
+      full: { trigger: 'minecraft:impossible' },
+      fullFormat: OLD,
       extra: '',
       raw: '{\n  "trigger": "minecraft:impossible"\n}',
     };
@@ -133,9 +151,22 @@
   }
 
   /** 조건 하나의 json. 플러그인 조건은 "스스로는 달성 안 됨"으로 둔다. */
-  function criterionJson(c) {
+  function criterionJson(c, version) {
     if (c.kind === 'plugin') return { trigger: 'minecraft:impossible' };
     if (c.kind === 'raw') return JSON.parse(c.raw);
+    let json;
+    let format = OLD;
+    if (c.kind === 'full') {
+      json = JSON.parse(JSON.stringify(c.full || { trigger: 'minecraft:impossible' }));
+      format = c.fullFormat || OLD;
+    } else json = vanillaJson(c);
+    // 26.2 는 생명체 조건 등의 모양이 달라서 바꿔 준다.
+    if (version === NEW && format === OLD) json = tools.toNewer(tools.of(OLD), rootOf(OLD, 'criterion'), json);
+    return json;
+  }
+
+  /** 기본 조건의 json (1.21.11 모양). */
+  function vanillaJson(c) {
     const preset = PRESETS[c.preset];
     const out = preset.build(c.fields || {});
     // 화면에서 고른 추가 조건을 알맞은 자리에 붙인다.
@@ -154,7 +185,8 @@
     return out;
   }
 
-  function advancementJson(project, adv) {
+  function advancementJson(project, adv, version) {
+    version = version || targets(project)[0];
     const parent = parentId(project, adv);
     const out = {};
     if (parent) out.parent = parent;
@@ -172,7 +204,7 @@
     if (out.display.description === undefined) out.display.description = '';
 
     out.criteria = {};
-    for (const c of adv.criteria) out.criteria[c.name] = criterionJson(c);
+    for (const c of adv.criteria) out.criteria[c.name] = criterionJson(c, version);
     if (!adv.requireAll && adv.criteria.length > 1) {
       out.requirements = [adv.criteria.map((c) => c.name)];
     }
@@ -245,27 +277,40 @@
     return { min: VERSIONS[keys[0]].format, max: VERSIONS[keys[keys.length - 1]].format };
   }
 
-  function packMeta(project) {
+  function packMeta(project, withOverlay) {
     const range = formatRange(project);
-    return {
+    const out = {
       pack: {
         description: project.description || '',
         min_format: range.min,
         max_format: range.max,
       },
     };
+    // 26.2 에서만 읽히는 폴더. 같은 이름의 파일이 있으면 그 버전에서는 이쪽이 쓰인다.
+    if (withOverlay) {
+      out.overlays = { entries: [{ directory: OVERLAY_DIR, min_format: VERSIONS[NEW].format, max_format: VERSIONS[NEW].format }] };
+    }
+    return out;
   }
 
   /** 데이터팩에 들어갈 파일 전부. [{ path, text }] */
   function buildFiles(project) {
     const pretty = (o) => JSON.stringify(o, null, 2) + '\n';
-    const files = [{ path: 'pack.mcmeta', text: pretty(packMeta(project)) }];
+    const versions = targets(project);
+    const files = [];
+    const overlay = [];
     for (const adv of project.advancements) {
-      files.push({
-        path: 'data/' + project.namespace + '/advancement/' + adv.path + '.json',
-        text: pretty(advancementJson(project, adv)),
-      });
+      const path = 'data/' + project.namespace + '/advancement/' + adv.path + '.json';
+      const text = pretty(advancementJson(project, adv, versions[0]));
+      files.push({ path: path, text: text });
+      // 두 버전을 함께 지원할 때, 26.2 에서 모양이 달라지는 파일만 따로 한 벌 더 넣는다.
+      if (versions.length > 1) {
+        const other = pretty(advancementJson(project, adv, versions[1]));
+        if (other !== text) overlay.push({ path: OVERLAY_DIR + '/' + path, text: other });
+      }
     }
+    files.unshift({ path: 'pack.mcmeta', text: pretty(packMeta(project, overlay.length > 0)) });
+    files.push(...overlay);
     const links = linksJson(project);
     if (links.rules.length) files.push({ path: LINK_FILE, text: pretty(links) });
     return files;
@@ -304,6 +349,21 @@
         names.add(c.name);
         validateCriterion(c, (text) => add(adv, '조건 ' + c.name + ': ' + text));
       }
+      // 고칠 것이 없으면, 만들어질 json 을 게임 규격과 대조해 본다. (참고용 — 내려받기를 막지는 않는다)
+      if (!problems.some((p) => p.uid === adv.uid)) {
+        for (const version of targets(project)) {
+          let errs = [];
+          try {
+            errs = tools.validate(tools.of(version), rootOf(version, 'advancement'), advancementJson(project, adv, version));
+          } catch (e) {
+            errs = [e.message];
+          }
+          errs.slice(0, 4).forEach((text) => problems.push({
+            uid: adv.uid, warn: true,
+            text: '[' + (adv.title || adv.path) + '] ' + version + ' 규격과 다릅니다 — ' + text,
+          }));
+        }
+      }
     }
     return problems;
   }
@@ -316,6 +376,10 @@
       } catch (e) {
         add('json 을 읽을 수 없습니다. (' + e.message + ')');
       }
+      return;
+    }
+    if (c.kind === 'full') {
+      if (!c.full || !String(c.full.trigger || '').trim()) add('"무엇을 하면(trigger)" 을 골라 주세요.');
       return;
     }
     if (c.kind === 'vanilla') {
@@ -375,7 +439,7 @@
   }
 
   const api = {
-    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, PRESETS, EVENTS, BACKGROUNDS,
+    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, OVERLAY_DIR, targets, tools, rootOf, PRESETS, EVENTS, BACKGROUNDS,
     newProject, newAdvancement, newCriterion,
     id, list, advancementId, parentId,
     advancementJson, criterionJson, ruleJson, linksJson, packMeta, buildFiles,

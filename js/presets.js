@@ -258,7 +258,7 @@
   P('bee_nest_destroyed', G_BLOCK, 'bee_nest_destroyed', '벌집을 부숨', [
     F('block', '블록' + ANY, 'id', { placeholder: 'bee_nest', list: 'blocks' }),
     F('item', '쓴 도구' + ANY, 'item', { placeholder: 'diamond_axe' }),
-    F('num_bees_inside', '안에 있던 벌의 최소 수', 'min', { placeholder: '3' }),
+    F('num_bees_inside', '안에 있던 벌의 수 (정확히)', 'int', { placeholder: '3' }),
   ]);
   P('construct_beacon', G_BLOCK, 'construct_beacon', '신호기를 완성함', [F('level', '최소 단계 (1~4)', 'min', { placeholder: '4' })]);
 
@@ -464,6 +464,15 @@
     if (w === 'thunder') return { condition: 'minecraft:weather_check', thundering: true };
     return { condition: 'minecraft:weather_check', raining: w === 'rain' };
   });
+
+  // 시간 조건은 26.2 에서 "어느 시계인지"가 더 필요한데, 그 버전용 파일을 만들 때 자동으로 붙는다.
+  X('w_time', X_PLAYER, 'world', '시간 (낮·밤)', [
+    F('time', '시간', 'select', { options: [['day', '낮'], ['night', '밤']] }),
+  ], (f) => ({
+    condition: 'minecraft:time_check',
+    value: f.time === 'night' ? { min: 13000, max: 23000 } : { min: 0, max: 12000 },
+    period: 24000,
+  }));
 
   const X_TARGET = '대상 생명체';
   X('e_state', X_TARGET, 'entity', '대상의 상태', [

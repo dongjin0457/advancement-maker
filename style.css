@@ -269,6 +269,32 @@ pre {
 .extra-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .extra-add { max-width: 280px; }
 
+.to-full { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tree { margin-top: 10px; }
+.tree-struct, .tree-list { display: grid; gap: 8px; }
+/* 이름을 위에, 값을 그 아래에 둔다. 깊어져도 옆으로 넘치지 않는다. */
+.tree-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.tree-key { font-size: 13px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; word-break: break-word; }
+.tree-val { min-width: 0; }
+.tree-val > .tree-struct, .tree-val > .tree-list, .tree-val > .tree-union > .tree-struct, .tree-val > .tree-union > .tree-list {
+  border-left: 2px solid var(--border, #c9c9c9); padding-left: 10px; margin-left: 2px;
+}
+.tree-val > input, .tree-val > .suggest-wrap, .tree-val > textarea, .tree-val > div > textarea { max-width: 420px; }
+.tree-val > .suggest-wrap { width: 100%; }
+.tree-union { display: grid; gap: 6px; }
+.tree-list > button { justify-self: start; }
+.tree-shape { max-width: 220px; }
+.tree-add { display: flex; flex-wrap: wrap; gap: 8px; }
+.tree-add > .suggest-wrap { min-width: 220px; max-width: 320px; }
+.tree-mapadd { display: flex; gap: 6px; align-items: center; }
+.tree-fixed { display: inline-block; color: var(--muted); }
+.tree-errors { margin-top: 10px; font-size: 13px; color: var(--warn); }
+.tree-errors p { margin: 2px 0; }
+textarea.bad { border-color: var(--warn); }
+.code-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.code-head .file-name { margin-top: 0; }
+.code-block pre { margin-top: 6px; }
+
 .credit { max-width: 1280px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12px; }
 .credit a { color: inherit; }
 
