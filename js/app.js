@@ -58,7 +58,8 @@
     dimensions: ['overworld', 'the_nether', 'the_end'],
     gamemodes: ['survival', 'adventure', 'creative', 'spectator'],
   };
-  const MAX_SUGGESTIONS = 80;
+  /** 추천 목록을 한 번에 그리는 개수. 끝까지 내리면 이만큼씩 더 그린다. */
+  const SUGGEST_PAGE = 100;
 
   /** list 는 목록 이름이거나, 그때그때 목록 이름을 돌려주는 함수. */
   function suggestionList(list) {
@@ -75,9 +76,24 @@
    * multi 면 쉼표로 나눈 마지막 토막만 보고, 고르면 그 토막만 바꾼다.
    */
   function withSuggestions(input, list, multi) {
-    const box = h('ul', { class: 'suggest', hidden: true });
+    const box = h('ul', {
+      class: 'suggest',
+      hidden: true,
+      // 목록의 어디를 눌러도(스크롤 막대 포함) 입력칸의 포커스를 뺏지 않는다. 뺏기면 목록이 닫혀 버린다.
+      onmousedown: (e) => e.preventDefault(),
+      onscroll: () => { if (box.scrollTop + box.clientHeight >= box.scrollHeight - 60) renderMore(); },
+    });
     const wrap = h('div', { class: 'suggest-wrap' }, input, box);
     let active = -1;
+    let found = [];
+    let shown = 0;
+
+    /** 아직 그리지 않은 항목을 한 묶음 더 그린다. */
+    function renderMore() {
+      const next = found.slice(shown, shown + SUGGEST_PAGE);
+      shown += next.length;
+      box.append(...next.map((v) => h('li', { role: 'option', onclick: () => choose(v) }, v)));
+    }
 
     const lastPart = () => (multi ? input.value.split(',').pop() : input.value);
     const query = () => lastPart().trim().toLowerCase().replace(/^#/, '').replace(/^minecraft:/, '');
@@ -104,23 +120,18 @@
       const q = showAll ? '' : query();
       const starts = all.filter((v) => v.startsWith(q));
       const contains = q ? all.filter((v) => !v.startsWith(q) && v.includes(q)) : [];
-      const found = starts.concat(contains);
+      found = starts.concat(contains);
       if (found.length === 0) return close();
-      const items = found.slice(0, MAX_SUGGESTIONS).map((v) => h('li', {
-        role: 'option',
-        onmousedown: (e) => e.preventDefault(), // 입력칸의 포커스를 뺏지 않는다
-        onclick: () => choose(v),
-      }, v));
-      if (found.length > MAX_SUGGESTIONS) {
-        items.push(h('li', { class: 'more' }, '외 ' + (found.length - MAX_SUGGESTIONS) + '개 — 글자를 입력하면 좁혀집니다'));
-      }
-      box.replaceChildren(...items);
+      shown = 0;
+      box.replaceChildren();
       box.hidden = false;
       box.scrollTop = 0;
       active = -1;
+      renderMore();
     }
 
     function move(step) {
+      if (step > 0 && active >= shown - 1) renderMore();
       const options = box.querySelectorAll('li[role="option"]');
       if (options.length === 0) return;
       if (active >= 0 && options[active]) options[active].classList.remove('active');

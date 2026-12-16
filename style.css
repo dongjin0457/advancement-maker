@@ -172,7 +172,10 @@ textarea { min-height: 130px; font-family: Consolas, "D2Coding", monospace; font
   padding: 4px;
   list-style: none;
   max-height: 248px;
-  overflow: auto;
+  overflow-y: auto;
+  /* 목록 끝에 닿아도 바깥 화면이 따라 움직이지 않게 한다. */
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: var(--panel);
   border: 1px solid var(--accent);
   border-radius: 8px;
