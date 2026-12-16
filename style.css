@@ -305,6 +305,8 @@ details.more { margin-top: 14px; }
 
 .suggest li input.pick { flex: none; width: 16px; height: 16px; margin: 0; pointer-events: none; }
 
+.tag-mark { flex: none; width: 24px; text-align: center; font-size: 10px; color: var(--accent); border: 1px solid currentColor; border-radius: 4px; line-height: 16px; }
+
 .credit { max-width: 1280px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12px; }
 .credit a { color: inherit; }
 

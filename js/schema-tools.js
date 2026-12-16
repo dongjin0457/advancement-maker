@@ -251,6 +251,23 @@
     return out;
   }
 
+  /** 값 안의 한 자리(path: 이름·순서의 목록)가 규격에서 어떤 자료형인지. 못 찾으면 null */
+  function typeAt(S, node, value, path) {
+    return at(S, node, value, path, null, 0);
+  }
+
+  function at(S, node, value, path, ctx, i) {
+    const n = resolve(S, node, ctx);
+    if (n.k === 'union') return at(S, bestOf(S, n.m, value, ctx), value, path, ctx, i);
+    if (i === path.length) return n;
+    const key = path[i];
+    if (n.k === 'list' && Array.isArray(value)) return at(S, n.t, value[key], path, ctx, i + 1);
+    if (n.k !== 'struct' || !isObj(value)) return null;
+    const fields = fieldsOf(S, n, value, ctx);
+    const f = fields.fixed.find((x) => x.key === key) || fields.maps.find((m) => keyFits(S, m.mk, key));
+    return f ? at(S, f.t, value[key], path, { obj: value, key: key, parent: ctx }, i + 1) : null;
+  }
+
   // ── 편집 화면용 ──────────────────────────────────────────
 
   /** 새로 넣을 때의 기본값. 꼭 있어야 하는 항목만 채운다. */
@@ -281,7 +298,7 @@
     }
   }
 
-  const api = { data, of, deref, resolve, fieldsOf, memberIndex, validate, toNewer, defaultValue, keyFits, strip };
+  const api = { data, of, deref, resolve, fieldsOf, memberIndex, validate, toNewer, typeAt, defaultValue, keyFits, strip };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AMSchemaTools = api;
 })(typeof window !== 'undefined' ? window : globalThis);

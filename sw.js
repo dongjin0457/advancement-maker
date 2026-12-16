@@ -1,6 +1,6 @@
 // 웹앱이 인터넷 없이도 열리게 해 주는 일꾼.
 // 인터넷이 되면 항상 최신 파일을 받아 오고(받은 것은 보관), 안 되면 보관해 둔 것으로 연다.
-const CACHE = 'advmaker-v11';
+const CACHE = 'advmaker-v12';
 const FILES = [
   './',
   'index.html',

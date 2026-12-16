@@ -47,7 +47,7 @@
       autocapitalize: 'off',
       oninput: (e) => { obj[key] = e.target.value; touch(); },
     });
-    return opts.list ? withSuggestions(input, opts.list, !!opts.multi) : input;
+    return opts.list ? withSuggestions(input, opts.list, !!opts.multi, opts.tags) : input;
   }
 
   // ── 추천 목록 ────────────────────────────────────────────
@@ -109,7 +109,9 @@
    * 누르면(포커스) 전체를, 글자를 치면 그 글자가 든 것만 보여 준다.
    * multi 면 쉼표로 나눈 마지막 토막만 보고, 고르면 그 토막만 바꾼다.
    */
-  function withSuggestions(input, list, multi) {
+  function withSuggestions(input, list, multi, tagRegistry) {
+    /** 이 칸이 받는 #태그들. 못 받는 칸이면 빈 목록. */
+    const tagList = () => (tagRegistry ? AM.tagNames(state.project, tagRegistry).map((name) => '#' + name) : []);
     const box = h('ul', {
       class: 'suggest',
       hidden: true,
@@ -143,7 +145,7 @@
       box.append(...next.map((v) => h('li', { role: 'option', 'data-v': v, onclick: () => choose(v) },
         // 여러 개를 고르는 칸은 체크 표시로 고른 것을 보여 주고, 눌러도 목록이 닫히지 않는다.
         multi ? h('input', { type: 'checkbox', class: 'pick', tabindex: '-1' }) : null,
-        iconImg(list, v), v)));
+        v.startsWith('#') ? h('span', { class: 'tag-mark' }, '묶음') : iconImg(list, v), v)));
       markPicked();
     }
 
@@ -155,7 +157,10 @@
       active = -1;
     }
 
-    const plain = (s) => s.trim().toLowerCase().replace(/^minecraft:/, '');
+    const plain = (s) => {
+      const v = s.trim().toLowerCase();
+      return v.startsWith('#') ? '#' + v.slice(1).replace(/^minecraft:/, '') : v.replace(/^minecraft:/, '');
+    };
     /** 입력칸에 적힌 것들. 같은 것이 두 번 적혀 있으면 하나만 남긴다. */
     const parts = () => {
       const seen = new Set();
@@ -190,11 +195,11 @@
         input.dispatchEvent(new Event('input', { bubbles: true }));
         return close();
       }
+      const wasTag = lastPart().trim().startsWith('#');
       const now = parts();
       // 치다 만 글자(목록에 없는 마지막 토막)는 고른 것으로 바꾼다.
-      const known = new Set(suggestionList(list));
-      const typing = !/,\s*$/.test(input.value) && now.length > 0
-        && !now[now.length - 1].startsWith('#') && !known.has(plain(now[now.length - 1]));
+      const known = new Set(suggestionList(list).concat(tagList()));
+      const typing = !/,\s*$/.test(input.value) && now.length > 0 && !known.has(plain(now[now.length - 1]));
       if (typing) now.pop();
       const at = now.findIndex((p) => plain(p) === value);
       if (at < 0) now.push(value);
@@ -202,14 +207,18 @@
       // 끝에 쉼표를 두어 바로 다음 것을 치거나 고를 수 있게 한다. (칸을 벗어나면 정리된다)
       setQuietly(now.length ? now.join(', ') + ', ' : '');
       markPicked();
-      if (typing) open(true);
+      if (typing) open(true, wasTag);
     }
 
-    function open(showAll) {
-      const all = suggestionList(list);
+    /** tagsOnly: 태그만 보여 준다 (# 으로 찾던 중에 하나를 고른 뒤 이어서 고를 때). */
+    function open(showAll, tagsOnly) {
       const q = showAll ? '' : query();
-      const starts = all.filter((v) => v.startsWith(q));
-      const contains = q ? all.filter((v) => !v.startsWith(q) && v.includes(q)) : [];
+      // # 으로 시작하면 태그만, 아니면 이름들 뒤에 태그를 이어서 보여 준다.
+      const tagOnly = tagsOnly || (!showAll && lastPart().trim().startsWith('#'));
+      const all = (tagOnly ? [] : suggestionList(list)).concat(tagList());
+      const bare = (v) => v.replace(/^#/, '');
+      const starts = all.filter((v) => bare(v).startsWith(q));
+      const contains = q ? all.filter((v) => !bare(v).startsWith(q) && bare(v).includes(q)) : [];
       found = starts.concat(contains);
       if (found.length === 0) return close();
       shown = 0;
@@ -249,7 +258,7 @@
       if (e.key === 'Tab' && !e.shiftKey && !box.hidden) {
         // 아무것도 치지 않았거나 이미 완성된 글이면 평소처럼 다음 칸으로 넘어간다.
         const typed = query();
-        const pick = active >= 0 ? box.querySelectorAll('li[role="option"]')[active].textContent : found[0];
+        const pick = active >= 0 ? box.querySelectorAll('li[role="option"]')[active].getAttribute('data-v') : found[0];
         if (typed && pick && pick !== typed) {
           e.preventDefault();
           choose(pick, true);
@@ -263,7 +272,7 @@
       }
       if (e.key === 'Enter' && !box.hidden && active >= 0) {
         e.preventDefault();
-        choose(box.querySelectorAll('li[role="option"]')[active].textContent, true);
+        choose(box.querySelectorAll('li[role="option"]')[active].getAttribute('data-v'), true);
       }
     });
     return wrap;
@@ -748,7 +757,7 @@
         usable ? null : h('p', { class: 'hint' }, '지금 고른 "무엇을 하면"에는 붙일 수 없어 무시됩니다.'),
         h('div', { class: 'grid' },
           targets.length > 1 ? field('어느 것에', select(ex, 'on', targets)) : null,
-          x.fields.map((f) => presetField(ex, f))));
+          x.fields.map((f) => presetField(ex, f, AM.extraFieldTags(c.preset, ex, f)))));
     });
 
     const adder = groups.length
@@ -763,7 +772,9 @@
       boxes, adder);
   }
 
-  function presetField(c, f) {
+  /** tagRegistry: 이 칸이 #태그를 받으면 그 종류. 생략하면 기본 조건의 칸으로 보고 알아낸다. */
+  function presetField(c, f, tagRegistry) {
+    if (tagRegistry === undefined) tagRegistry = AM.fieldTags(c.preset, f);
     const label = f.label + (f.required ? ' *' : '');
     if (f.type === 'select') {
       if (c.fields[f.key] === undefined) c.fields[f.key] = f.options[0][0];
@@ -775,11 +786,15 @@
       return field(label + ' (비우면 어디든)', h('div', { class: 'box' },
         ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map((k) => text(b, k, { placeholder: k, number: true }))), { wide: true });
     }
-    const hint = f.type === 'ids' ? '목록에서 여러 개를 체크할 수 있습니다. 직접 적을 땐 쉼표로 구분, 태그는 # 을 붙입니다.' : undefined;
+    const idField = f.type === 'ids' || f.type === 'id';
+    const hint = [
+      f.type === 'ids' ? '목록에서 여러 개를 체크할 수 있습니다. 직접 적을 땐 쉼표로 구분.' : '',
+      !idField ? '' : tagRegistry ? '#태그 가능 — # 을 치면 태그만 보입니다.' : '#태그는 쓸 수 없는 칸입니다.',
+    ].filter(Boolean).join(' ') || undefined;
     // 통계의 대상은 통계 종류에 따라 추천 목록이 달라진다.
     const list = f.list === 'stat' ? () => statList(c.fields.statType) : f.list;
     return field(label, text(c.fields, f.key, {
-      placeholder: f.placeholder, number: f.type === 'number', list: list, multi: f.type === 'ids',
+      placeholder: f.placeholder, number: f.type === 'number', list: list, multi: f.type === 'ids', tags: tagRegistry,
     }), { hint: hint });
   }
 

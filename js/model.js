@@ -202,6 +202,66 @@
     return out;
   }
 
+  // ── #태그 ───────────────────────────────────────────────
+  // "#이름" 은 여러 종류를 한꺼번에 가리키는 태그다. 받는 칸과 못 받는 칸이 있어 규격에서 확인한다.
+
+  const tagCache = {};
+
+  /** 값이 처음 나오는 자리를 찾는다. */
+  function findPath(value, wanted, path) {
+    path = path || [];
+    if (value === wanted) return path;
+    if (value === null || typeof value !== 'object') return null;
+    for (const [k, v] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
+      const found = findPath(v, wanted, path.concat([k]));
+      if (found) return found;
+    }
+    return null;
+  }
+
+  /** 표시용 값을 넣어 조건을 만들어 보고, 그 값이 들어간 자리가 태그를 받는지 규격에서 본다. */
+  function probeTags(cacheKey, build) {
+    if (cacheKey in tagCache) return tagCache[cacheKey];
+    let registry = '';
+    try {
+      const mark = 'zz_tag_probe';
+      const json = build(mark);
+      const path = findPath(json, 'minecraft:' + mark);
+      const node = path ? tools.typeAt(tools.of(OLD), rootOf(OLD, 'criterion'), json, path) : null;
+      if (node && node.k === 'str' && node.tags && node.id) registry = node.id;
+    } catch (e) {
+      registry = '';
+    }
+    tagCache[cacheKey] = registry;
+    return registry;
+  }
+
+  const takesIds = (f) => f.type === 'ids' || f.type === 'id';
+
+  /** 기본 조건의 입력칸이 #태그를 받으면 그 종류(예: 'entity_type'), 아니면 빈 글. */
+  function fieldTags(presetKey, f) {
+    if (!takesIds(f) || !PRESETS[presetKey]) return '';
+    return probeTags('p|' + presetKey + '|' + f.key, (mark) => PRESETS[presetKey].build({ [f.key]: mark }));
+  }
+
+  /** 추가 조건의 입력칸이 #태그를 받는지. */
+  function extraFieldTags(presetKey, ex, f) {
+    if (!takesIds(f) || !PRESETS[presetKey]) return '';
+    return probeTags('x|' + presetKey + '|' + ex.type + '|' + (ex.on || '') + '|' + f.key, (mark) => {
+      const out = PRESETS[presetKey].build({});
+      presets.applyExtras(presetKey, out, [{ type: ex.type, on: ex.on, fields: { [f.key]: mark } }]);
+      return out;
+    });
+  }
+
+  /** 그 종류의 태그 이름들. 두 버전을 함께 지원하면 양쪽에 다 있는 것만. */
+  function tagNames(project, registry) {
+    const lists = targets(project).map((v) => (tools.of(v).tags || {})[registry] || []);
+    return lists[0].filter((name) => lists.every((l) => l.includes(name)));
+  }
+
+  const hasTag = (v) => list(v).some((x) => x.startsWith('#'));
+
   /** 꾸밈이 없으면 글 그대로, 있으면 꾸밈을 담은 묶음으로. */
   function styled(textValue, style) {
     const s = style || {};
@@ -447,12 +507,14 @@
         const v = (c.fields || {})[field.key];
         if (field.required && (v === undefined || String(v).trim() === '')) add('"' + field.label + '" 을(를) 채워 주세요.');
         if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('"' + field.label + '" 은(는) 숫자여야 합니다.');
+        if (takesIds(field) && hasTag(v) && !fieldTags(c.preset, field)) add('"' + field.label + '" 칸은 #태그를 쓸 수 없습니다. 이름을 하나씩 적어 주세요.');
       }
       for (const ex of c.extras || []) {
         const x = presets.EXTRAS[ex.type];
         if (!x) continue;
         for (const field of x.fields) {
           const v = (ex.fields || {})[field.key];
+          if (takesIds(field) && hasTag(v) && !extraFieldTags(c.preset, ex, field)) add('추가 조건 "' + x.label + '" 의 "' + field.label + '" 칸은 #태그를 쓸 수 없습니다.');
           if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('추가 조건 "' + x.label + '" 의 "' + field.label + '" 은(는) 숫자여야 합니다.');
         }
       }
@@ -497,7 +559,7 @@
   }
 
   const api = {
-    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, OVERLAY_DIR, targets, tools, rootOf, COLORS, requireMode, requireGroups, PRESETS, EVENTS, BACKGROUNDS,
+    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, OVERLAY_DIR, targets, tools, rootOf, COLORS, requireMode, requireGroups, fieldTags, extraFieldTags, tagNames, PRESETS, EVENTS, BACKGROUNDS,
     newProject, newAdvancement, newCriterion,
     id, list, advancementId, parentId,
     advancementJson, criterionJson, ruleJson, linksJson, packMeta, buildFiles,
