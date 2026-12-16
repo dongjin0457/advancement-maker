@@ -514,10 +514,21 @@
       options: [
         ['is_projectile', '발사체 (화살·삼지창 등)'], ['is_explosion', '폭발'], ['is_fire', '불·용암'],
         ['is_fall', '낙하'], ['is_lightning', '번개'], ['is_drowning', '익사'], ['is_freezing', '동결'],
+        ['is_player_attack', '플레이어의 직접 공격'], ['mace_smash', '철퇴 내려찍기'],
+        ['bypasses_armor', '방어구를 무시하는 피해'], ['bypasses_shield', '방패로 못 막는 피해'],
+        ['bypasses_invulnerability', '무적도 뚫는 피해 (공허·/kill)'], ['no_knockback', '밀쳐내지 않는 피해'],
       ],
     }),
     F('expected', '맞아야 하나', 'select', { options: [['true', '이 종류여야 함'], ['false', '이 종류가 아니어야 함']] }),
   ], (f) => ({ tags: [{ id: 'minecraft:' + (f.type || 'is_projectile'), expected: f.expected !== 'false' }] }));
+
+  // 근접 공격은 두 칸이 같은 생명체이고, 발사체일 때만 갈린다 (닿은 것 = 화살, 일으킨 쪽 = 쏜 생명체).
+  X('d_direct', '피해', 'damage', '직접 닿은 것 (화살·삼지창·화염구 등)', [
+    F('entity', '종류', 'entity', { placeholder: 'arrow' }),
+  ], (f) => nonEmpty({ direct_entity: entity(f.entity) }));
+  X('d_source', '피해', 'damage', '피해를 일으킨 쪽 (때리거나 쏜 생명체)', [
+    F('entity', '종류', 'entity', { placeholder: 'skeleton' }),
+  ], (f) => nonEmpty({ source_entity: entity(f.entity) }));
 
   /** 이 조건에서 추가 조건을 붙일 수 있는 자리들. */
   function slotsOf(preset) {
@@ -556,7 +567,10 @@
   function merge(a, b) {
     const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
     const out = Object.assign({}, a);
-    for (const [k, v] of Object.entries(b)) out[k] = isObj(out[k]) && isObj(v) ? merge(out[k], v) : v;
+    for (const [k, v] of Object.entries(b)) {
+      if (k === 'tags' && Array.isArray(out[k]) && Array.isArray(v)) out[k] = out[k].concat(v); // 피해 종류는 여러 개를 함께 건다
+      else out[k] = isObj(out[k]) && isObj(v) ? merge(out[k], v) : v;
+    }
     return out;
   }
 
