@@ -20,143 +20,9 @@
 
   // ── 선택지 정의 ──────────────────────────────────────────
 
-  /** 바닐라만으로 판정되는 조건들. fields 는 화면 입력칸, build 는 조건 json 을 만든다. */
-  const PRESETS = {
-    have_item: {
-      label: '아이템을 가짐',
-      fields: [
-        { key: 'item', label: '아이템', type: 'ids', required: true, placeholder: 'diamond', list: 'items' },
-        { key: 'count', label: '최소 개수', type: 'number', placeholder: '1' },
-      ],
-      build: (f) => trigger('inventory_changed', {
-        items: [clean({ items: ids(f.item), count: min(f.count) })],
-      }),
-    },
-    kill_entity: {
-      label: '생명체를 처치함',
-      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'zombie', list: 'entities' }],
-      build: (f) => trigger('player_killed_entity', { entity: entity(f.entity) }),
-    },
-    killed_by: {
-      label: '생명체에게 죽음',
-      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'creeper', list: 'entities' }],
-      build: (f) => trigger('entity_killed_player', { entity: entity(f.entity) }),
-    },
-    hurt_entity: {
-      label: '한 번에 큰 피해를 줌',
-      fields: [
-        { key: 'damage', label: '최소 피해량 (체력 반 칸 = 1)', type: 'number', required: true, placeholder: '18' },
-        { key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'zombie', list: 'entities' },
-      ],
-      build: (f) => trigger('player_hurt_entity', {
-        damage: { dealt: min(f.damage) },
-        entity: entity(f.entity),
-      }),
-    },
-    reach_location: {
-      label: '어떤 곳에 도착함',
-      fields: [
-        { key: 'dimension', label: '차원', type: 'id', placeholder: 'the_nether', list: 'dimensions' },
-        { key: 'biome', label: '생물 군계', type: 'ids', placeholder: 'cherry_grove', list: 'biomes' },
-        { key: 'structure', label: '구조물', type: 'ids', placeholder: 'village_plains', list: 'structures' },
-        { key: 'box', label: '좌표 상자', type: 'box' },
-      ],
-      build: (f) => trigger('location', {
-        player: nonEmpty({
-          location: nonEmpty({
-            position: box(f.box),
-            dimension: f.dimension ? id(f.dimension) : undefined,
-            biomes: ids(f.biome),
-            structures: ids(f.structure),
-          }),
-        }),
-      }),
-    },
-    change_dimension: {
-      label: '다른 차원으로 넘어감',
-      fields: [{ key: 'to', label: '도착한 차원', type: 'id', required: true, placeholder: 'the_end', list: 'dimensions' }],
-      build: (f) => trigger('changed_dimension', { to: id(f.to) }),
-    },
-    consume: {
-      label: '아이템을 먹거나 마심',
-      fields: [{ key: 'item', label: '아이템 (비우면 아무거나)', type: 'ids', placeholder: 'golden_apple', list: 'items' }],
-      build: (f) => trigger('consume_item', { item: item(f.item) }),
-    },
-    place_block: {
-      label: '블록을 설치함',
-      fields: [{ key: 'block', label: '블록', type: 'id', required: true, placeholder: 'beacon', list: 'blocks' }],
-      build: (f) => trigger('placed_block', {
-        location: [{ condition: 'minecraft:block_state_property', block: id(f.block) }],
-      }),
-    },
-    craft: {
-      label: '제작법으로 만듦',
-      fields: [{ key: 'recipe', label: '제작법 id', type: 'id', required: true, placeholder: 'diamond_pickaxe' }],
-      build: (f) => trigger('recipe_crafted', { recipe_id: id(f.recipe) }),
-    },
-    breed: {
-      label: '동물을 교배함',
-      fields: [{ key: 'entity', label: '새끼 종류 (비우면 아무거나)', type: 'ids', placeholder: 'cow', list: 'entities' }],
-      build: (f) => trigger('bred_animals', { child: entity(f.entity) }),
-    },
-    tame: {
-      label: '동물을 길들임',
-      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'wolf', list: 'entities' }],
-      build: (f) => trigger('tame_animal', { entity: entity(f.entity) }),
-    },
-    fish: {
-      label: '낚시로 낚음',
-      fields: [{ key: 'item', label: '낚은 아이템 (비우면 아무거나)', type: 'ids', placeholder: 'pufferfish', list: 'items' }],
-      build: (f) => trigger('fishing_rod_hooked', { item: item(f.item) }),
-    },
-    trade: {
-      label: '주민과 거래함',
-      fields: [{ key: 'item', label: '산 아이템 (비우면 아무거나)', type: 'ids', placeholder: 'emerald', list: 'items' }],
-      build: (f) => trigger('villager_trade', { item: item(f.item) }),
-    },
-    enchant: {
-      label: '마법을 부여함',
-      fields: [
-        { key: 'item', label: '아이템 (비우면 아무거나)', type: 'ids', placeholder: 'diamond_sword', list: 'items' },
-        { key: 'levels', label: '최소 소모 레벨', type: 'number', placeholder: '30' },
-      ],
-      build: (f) => trigger('enchanted_item', { item: item(f.item), levels: min(f.levels) }),
-    },
-    sleep: {
-      label: '침대에서 잠',
-      fields: [],
-      build: () => trigger('slept_in_bed', {}),
-    },
-    stat: {
-      label: '통계가 일정 수치에 도달함 (단순 누적)',
-      fields: [
-        {
-          key: 'statType', label: '통계 종류', type: 'select', required: true,
-          options: [
-            ['killed', '처치한 수 (생명체)'],
-            ['killed_by', '죽은 수 (생명체에게)'],
-            ['mined', '캔 수 (블록)'],
-            ['crafted', '만든 수 (아이템)'],
-            ['used', '쓴 수 (아이템)'],
-            ['broken', '망가뜨린 수 (아이템)'],
-            ['picked_up', '주운 수 (아이템)'],
-            ['dropped', '버린 수 (아이템)'],
-            ['custom', '기타 (play_time, jump, deaths 등)'],
-          ],
-        },
-        { key: 'stat', label: '대상 id', type: 'id', required: true, placeholder: 'zombie', list: 'stat' },
-        { key: 'value', label: '목표 수치', type: 'number', required: true, placeholder: '100' },
-      ],
-      build: (f) => trigger('tick', {
-        player: {
-          type_specific: {
-            type: 'minecraft:player',
-            stats: [{ type: id(f.statType || 'killed'), stat: id(f.stat), value: min(f.value) }],
-          },
-        },
-      }),
-    },
-  };
+  // 바닐라 조건 정의와 값 다듬기 도구는 presets.js 에 있다.
+  const presets = typeof module !== 'undefined' && module.exports ? require('./presets.js') : root.AMPresets;
+  const { PRESETS, id, list, num, clean } = presets;
 
   /** 플러그인이 지켜보는 사건들. target 은 "대상" 입력칸의 이름, value 는 값의 뜻. */
   const EVENTS = {
@@ -245,86 +111,9 @@
         sameTarget: false, perDay: 'none', scope: 'player',
       },
       showProgress: true,
+      extra: '',
       raw: '{\n  "trigger": "minecraft:impossible"\n}',
     };
-  }
-
-  // ── 값 다듬기 ────────────────────────────────────────────
-
-  /** 소문자로 바꾸고 이름공간이 없으면 minecraft: 를 붙인다. 태그(#)도 받는다. */
-  function id(raw) {
-    let s = String(raw || '').trim().toLowerCase();
-    if (!s) return '';
-    const tag = s.startsWith('#');
-    if (tag) s = s.slice(1);
-    if (!s.includes(':')) s = 'minecraft:' + s;
-    return (tag ? '#' : '') + s;
-  }
-
-  /** 쉼표로 나눈 글을 목록으로. */
-  function list(raw) {
-    return String(raw || '').split(',').map((s) => s.trim()).filter(Boolean);
-  }
-
-  /** id 여러 개: 하나면 문자열, 여럿이면 목록, 없으면 undefined. */
-  function ids(raw) {
-    const a = list(raw).map(id);
-    if (a.length === 0) return undefined;
-    return a.length === 1 ? a[0] : a;
-  }
-
-  function num(raw) {
-    if (raw === '' || raw === null || raw === undefined) return undefined;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : undefined;
-  }
-
-  function min(raw) {
-    const n = num(raw);
-    return n === undefined ? undefined : { min: n };
-  }
-
-  function entity(raw) {
-    const t = ids(raw);
-    return t === undefined ? undefined : { type: t };
-  }
-
-  function item(raw) {
-    const t = ids(raw);
-    return t === undefined ? undefined : { items: t };
-  }
-
-  /** 좌표 상자 입력 → 위치 조건. 채운 축만 넣는다. */
-  function box(b) {
-    if (!b) return undefined;
-    const out = {};
-    for (const axis of ['x', 'y', 'z']) {
-      const a = num(b[axis + '1']);
-      const c = num(b[axis + '2']);
-      if (a === undefined && c === undefined) continue;
-      const lo = a === undefined ? c : c === undefined ? a : Math.min(a, c);
-      const hi = a === undefined ? c : c === undefined ? a : Math.max(a, c);
-      out[axis] = { min: lo, max: hi };
-    }
-    return Object.keys(out).length ? out : undefined;
-  }
-
-  /** 값이 없는 항목을 뺀다. */
-  function clean(o) {
-    const out = {};
-    for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== '') out[k] = v;
-    return out;
-  }
-
-  /** 값이 없는 항목을 빼고, 남는 게 없으면 undefined. */
-  function nonEmpty(o) {
-    const c = clean(o);
-    return Object.keys(c).length ? c : undefined;
-  }
-
-  function trigger(name, conditions) {
-    const c = nonEmpty(conditions);
-    return c ? { trigger: 'minecraft:' + name, conditions: c } : { trigger: 'minecraft:' + name };
   }
 
   // ── 만들기 ───────────────────────────────────────────────
@@ -347,7 +136,19 @@
     if (c.kind === 'plugin') return { trigger: 'minecraft:impossible' };
     if (c.kind === 'raw') return JSON.parse(c.raw);
     const preset = PRESETS[c.preset];
-    return preset.build(c.fields || {});
+    const out = preset.build(c.fields || {});
+    // 입력칸으로 못 적는 세부 조건은 json 으로 받아 덧붙인다.
+    const extra = String(c.extra || '').trim();
+    if (extra) out.conditions = merge(out.conditions || {}, JSON.parse(extra));
+    return out;
+  }
+
+  /** b 의 내용을 a 에 겹쳐 넣는다. 양쪽 다 묶음(객체)이면 안쪽까지 합친다. */
+  function merge(a, b) {
+    const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const out = Object.assign({}, a);
+    for (const [k, v] of Object.entries(b)) out[k] = isObj(out[k]) && isObj(v) ? merge(out[k], v) : v;
+    return out;
   }
 
   function advancementJson(project, adv) {
@@ -522,6 +323,14 @@
         if (field.required && (v === undefined || String(v).trim() === '')) add('"' + field.label + '" 을(를) 채워 주세요.');
         if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('"' + field.label + '" 은(는) 숫자여야 합니다.');
       }
+      if (String(c.extra || '').trim()) {
+        try {
+          const o = JSON.parse(c.extra);
+          if (!o || typeof o !== 'object' || Array.isArray(o)) add('추가 조건은 { } 로 감싼 json 이어야 합니다.');
+        } catch (e) {
+          add('추가 조건 json 을 읽을 수 없습니다. (' + e.message + ')');
+        }
+      }
       return;
     }
     // 플러그인 조건
@@ -559,7 +368,7 @@
     newProject, newAdvancement, newCriterion,
     id, list, advancementId, parentId,
     advancementJson, criterionJson, ruleJson, linksJson, packMeta, buildFiles,
-    validate, needsPlugin,
+    validate, needsPlugin, presetGroups: presets.presetGroups, coveredTriggers: presets.coveredTriggers,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

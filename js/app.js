@@ -63,7 +63,10 @@
   /** list 는 목록 이름이거나, 그때그때 목록 이름을 돌려주는 함수. */
   function suggestionList(list) {
     const name = typeof list === 'function' ? list() : list;
-    return (window.AMIds && window.AMIds[name]) || SMALL_LISTS[name] || [];
+    // "둘 다"일 때는 두 버전에 모두 있는 것만 보여 준다. (26.2 는 1.21.11 의 것을 모두 포함한다)
+    const version = state.project.version === '26.2' ? '26.2' : '1.21.11';
+    const byVersion = (window.AMIds && window.AMIds[version]) || {};
+    return byVersion[name] || SMALL_LISTS[name] || [];
   }
 
   /**
@@ -149,7 +152,9 @@
     opts = opts || {};
     const el = h('select', {
       onchange: (e) => { obj[key] = e.target.value; opts.rerender ? rerender() : touch(); },
-    }, options.map(([value, label]) => h('option', { value: value }, label)));
+    }, options.map((o) => Array.isArray(o)
+      ? h('option', { value: o[0] }, o[1])
+      : h('optgroup', { label: o.group }, o.options.map(([value, label]) => h('option', { value: value }, label)))));
     el.value = obj[key] === undefined ? '' : obj[key];
     return el;
   }
@@ -228,8 +233,8 @@
     const p = state.project;
     $('pack-form').replaceChildren(
       h('div', { class: 'grid' },
-        field('마인크래프트 버전', select(p, 'version', AM.VERSION_OPTIONS),
-          { hint: '이 버전의 서버에서 "호환되지 않음" 경고 없이 불러옵니다.' }),
+        field('마인크래프트 버전', select(p, 'version', AM.VERSION_OPTIONS, { rerender: true }),
+          { hint: '팩의 형식 번호와 입력칸의 추천 목록이 이 버전에 맞춰집니다.' }),
         field('이름공간', text(p, 'namespace', { placeholder: 'mypack' }),
           { hint: '도전과제 id 의 앞부분입니다. 영어 소문자·숫자·밑줄.' }),
         field('팩 설명', text(p, 'description', { placeholder: '내 도전과제 팩' }))));
@@ -360,12 +365,21 @@
 
   function vanillaBody(c) {
     const preset = AM.PRESETS[c.preset] || AM.PRESETS.have_item;
-    const options = Object.entries(AM.PRESETS).map(([key, p]) => [key, p.label]);
     return [
-      field('무엇을 하면', select(c, 'preset', options, { rerender: true })),
+      field('무엇을 하면', select(c, 'preset', AM.presetGroups(), { rerender: true }),
+        { hint: '바닐라 트리거: minecraft:' + preset.trigger }),
       preset.fields.length
         ? h('div', { class: 'grid', style: 'margin-top:12px' }, preset.fields.map((f) => presetField(c, f)))
         : null,
+      h('details', { open: !!String(c.extra || '').trim() },
+        h('summary', null, '추가 조건 직접 적기 (json, 고급)'),
+        field('conditions 에 덧붙일 내용', h('textarea', {
+          spellcheck: 'false',
+          style: 'min-height:90px',
+          placeholder: '{ "player": { "equipment": { "head": { "items": "minecraft:turtle_helmet" } } } }',
+          value: c.extra || '',
+          oninput: (e) => { c.extra = e.target.value; touch(); },
+        }), { hint: '위 입력칸으로 적을 수 없는 세부 조건을 넣습니다. 같은 이름의 항목은 합쳐집니다.' })),
     ];
   }
 

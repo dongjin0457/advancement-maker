@@ -1,0 +1,378 @@
+// 바닐라만으로 판정되는 조건(트리거) 전체. 마인크래프트 1.21.11 과 26.2 의 트리거 58개를 모두 담는다.
+// 화면에 보이는 입력칸(fields)과, 그 값으로 조건 json 을 만드는 방법(build)을 함께 적는다.
+(function (root) {
+  'use strict';
+
+  // ── 값 다듬기 ────────────────────────────────────────────
+
+  /** 소문자로 바꾸고 이름공간이 없으면 minecraft: 를 붙인다. 태그(#)도 받는다. */
+  function id(raw) {
+    let s = String(raw || '').trim().toLowerCase();
+    if (!s) return '';
+    const tag = s.startsWith('#');
+    if (tag) s = s.slice(1);
+    if (!s.includes(':')) s = 'minecraft:' + s;
+    return (tag ? '#' : '') + s;
+  }
+
+  /** 쉼표로 나눈 글을 목록으로. */
+  function list(raw) {
+    return String(raw || '').split(',').map((s) => s.trim()).filter(Boolean);
+  }
+
+  /** id 여러 개: 하나면 문자열, 여럿이면 목록, 없으면 undefined. */
+  function ids(raw) {
+    const a = list(raw).map(id);
+    if (a.length === 0) return undefined;
+    return a.length === 1 ? a[0] : a;
+  }
+
+  function num(raw) {
+    if (raw === '' || raw === null || raw === undefined) return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
+  }
+
+  function min(raw) {
+    const n = num(raw);
+    return n === undefined ? undefined : { min: n };
+  }
+
+  function entity(raw) {
+    const t = ids(raw);
+    return t === undefined ? undefined : { type: t };
+  }
+
+  function item(raw) {
+    const t = ids(raw);
+    return t === undefined ? undefined : { items: t };
+  }
+
+  /** 좌표 상자 입력 → 위치 조건. 채운 축만 넣는다. */
+  function box(b) {
+    if (!b) return undefined;
+    const out = {};
+    for (const axis of ['x', 'y', 'z']) {
+      const a = num(b[axis + '1']);
+      const c = num(b[axis + '2']);
+      if (a === undefined && c === undefined) continue;
+      const lo = a === undefined ? c : c === undefined ? a : Math.min(a, c);
+      const hi = a === undefined ? c : c === undefined ? a : Math.max(a, c);
+      out[axis] = { min: lo, max: hi };
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  /** 값이 없는 항목을 뺀다. */
+  function clean(o) {
+    const out = {};
+    for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== '') out[k] = v;
+    return out;
+  }
+
+  /** 값이 없는 항목을 빼고, 남는 게 없으면 undefined. */
+  function nonEmpty(o) {
+    const c = clean(o);
+    return Object.keys(c).length ? c : undefined;
+  }
+
+  function trigger(name, conditions) {
+    const c = nonEmpty(conditions);
+    return c ? { trigger: 'minecraft:' + name, conditions: c } : { trigger: 'minecraft:' + name };
+  }
+
+  /** 'damage.dealt' 같은 경로에 값을 넣는다. */
+  function setPath(target, path, value) {
+    const keys = path.split('.');
+    let cur = target;
+    for (let i = 0; i < keys.length - 1; i++) {
+      if (typeof cur[keys[i]] !== 'object' || cur[keys[i]] === null) cur[keys[i]] = {};
+      cur = cur[keys[i]];
+    }
+    cur[keys[keys.length - 1]] = value;
+  }
+
+  // ── 입력칸 종류 ──────────────────────────────────────────
+
+  /** 종류마다: 화면 입력 방식(type), 기본 추천 목록(list), 값 → json 변환(to). */
+  const KINDS = {
+    entity: { type: 'ids', list: 'entities', to: entity },
+    entities: { type: 'ids', list: 'entities', to: (v) => { const e = entity(v); return e ? [e] : undefined; } },
+    item: { type: 'ids', list: 'items', to: item },
+    items: { type: 'ids', list: 'items', to: (v) => { const i = item(v); return i ? [i] : undefined; } },
+    id: { type: 'id', to: (v) => id(v) || undefined },
+    min: { type: 'number', to: min },
+    dist: { type: 'number', to: (v) => { const m = min(v); return m ? { absolute: m } : undefined; } },
+    int: { type: 'number', to: num },
+    effects: {
+      type: 'ids', list: 'effects',
+      to: (v) => {
+        const a = list(v).map(id);
+        if (a.length === 0) return undefined;
+        const out = {};
+        a.forEach((e) => { out[e] = {}; });
+        return out;
+      },
+    },
+    // 아래 둘은 "location" 목록에 하나씩 보태진다.
+    locBlock: {
+      type: 'ids', list: 'blocks', loc: true,
+      to: (v) => { const b = ids(v); return b ? { condition: 'minecraft:location_check', predicate: { block: { blocks: b } } } : undefined; },
+    },
+    locItem: {
+      type: 'ids', list: 'items', loc: true,
+      to: (v) => { const i = item(v); return i ? { condition: 'minecraft:match_tool', predicate: i } : undefined; },
+    },
+    // 직접 build 를 쓰는 조건 전용
+    select: { type: 'select' },
+    box: { type: 'box' },
+  };
+
+  /** 입력칸 하나. at 을 생략하면 key 가 곧 조건 json 의 항목 이름이다. */
+  function F(key, label, kind, more) {
+    const k = KINDS[kind];
+    return Object.assign({ key: key, label: label, kind: kind, type: k.type, list: k.list }, more);
+  }
+
+  const ANY = ' (비우면 아무거나)';
+  const PRESETS = {};
+
+  /** 조건 하나를 등록한다. build 를 주지 않으면 입력칸 정의대로 만든다. */
+  function P(key, group, name, label, fields, build) {
+    const preset = { group: group, trigger: name, label: label, fields: fields || [] };
+    preset.build = build || ((f) => {
+      const cond = {};
+      for (const field of preset.fields) {
+        const kind = KINDS[field.kind];
+        const value = kind.to((f || {})[field.key]);
+        if (value === undefined) continue;
+        if (kind.loc) (cond.location = cond.location || []).push(value);
+        else setPath(cond, field.at || field.key, value);
+      }
+      return trigger(name, cond);
+    });
+    PRESETS[key] = preset;
+  }
+
+  // ── 아이템 ───────────────────────────────────────────────
+  const G_ITEM = '아이템';
+  P('have_item', G_ITEM, 'inventory_changed', '아이템을 가짐', [
+    F('item', '아이템', 'item', { required: true, placeholder: 'diamond' }),
+    F('count', '최소 개수', 'min', { placeholder: '1' }),
+  ], (f) => trigger('inventory_changed', { items: [clean({ items: ids(f.item), count: min(f.count) })] }));
+  P('consume', G_ITEM, 'consume_item', '아이템을 먹거나 마심', [F('item', '아이템' + ANY, 'item', { placeholder: 'golden_apple' })]);
+  P('using_item', G_ITEM, 'using_item', '아이템을 사용하는 중 (망원경·활 당기기 등)', [F('item', '아이템' + ANY, 'item', { placeholder: 'spyglass' })]);
+  P('item_durability_changed', G_ITEM, 'item_durability_changed', '아이템의 내구도가 바뀜', [F('item', '아이템' + ANY, 'item', { placeholder: 'elytra' })]);
+  P('filled_bucket', G_ITEM, 'filled_bucket', '양동이를 채움', [F('item', '채워진 양동이' + ANY, 'item', { placeholder: 'axolotl_bucket' })]);
+  P('enchant', G_ITEM, 'enchanted_item', '마법을 부여함', [
+    F('item', '아이템' + ANY, 'item', { placeholder: 'diamond_sword' }),
+    F('levels', '최소 소모 레벨', 'min', { placeholder: '30' }),
+  ]);
+  P('brewed_potion', G_ITEM, 'brewed_potion', '물약을 양조함', [F('potion', '물약' + ANY, 'id', { placeholder: 'strong_healing', list: 'potions' })]);
+  P('craft', G_ITEM, 'recipe_crafted', '제작법으로 만듦', [
+    F('recipe', '제작법 id', 'id', { at: 'recipe_id', required: true, placeholder: 'diamond_pickaxe', list: 'items' }),
+    F('ingredients', '들어간 재료' + ANY, 'items', { placeholder: 'diamond' }),
+  ]);
+  P('crafter_recipe_crafted', G_ITEM, 'crafter_recipe_crafted', '제작기가 제작법으로 만듦', [
+    F('recipe_id', '제작법 id', 'id', { required: true, placeholder: 'diamond_pickaxe', list: 'items' }),
+    F('ingredients', '들어간 재료' + ANY, 'items', { placeholder: 'diamond' }),
+  ]);
+  P('recipe_unlocked', G_ITEM, 'recipe_unlocked', '제작법을 해금함', [
+    F('recipe', '제작법 id', 'id', { required: true, placeholder: 'diamond_pickaxe', list: 'items' }),
+  ]);
+  P('player_generates_container_loot', G_ITEM, 'player_generates_container_loot', '상자의 전리품을 처음 엶', [
+    F('loot_table', '전리품 표 id', 'id', { required: true, placeholder: 'chests/end_city_treasure' }),
+  ]);
+  P('thrown_item_picked_up_by_entity', G_ITEM, 'thrown_item_picked_up_by_entity', '내가 던진 아이템을 생명체가 주움', [
+    F('item', '아이템' + ANY, 'item', { placeholder: 'cookie' }),
+    F('entity', '주운 종류' + ANY, 'entity', { placeholder: 'allay' }),
+  ]);
+  P('thrown_item_picked_up_by_player', G_ITEM, 'thrown_item_picked_up_by_player', '생명체가 던진 아이템을 내가 주움', [
+    F('item', '아이템' + ANY, 'item', { placeholder: 'cookie' }),
+    F('entity', '던진 종류' + ANY, 'entity', { placeholder: 'allay' }),
+  ]);
+  P('trade', G_ITEM, 'villager_trade', '주민과 거래함', [
+    F('item', '산 아이템' + ANY, 'item', { placeholder: 'emerald' }),
+    F('villager', '거래 상대' + ANY, 'entity', { placeholder: 'wandering_trader' }),
+  ]);
+  P('fish', G_ITEM, 'fishing_rod_hooked', '낚시로 낚음', [
+    F('item', '낚은 아이템' + ANY, 'item', { placeholder: 'pufferfish' }),
+    F('rod', '낚싯대' + ANY, 'item', { placeholder: 'fishing_rod' }),
+    F('entity', '낚싯바늘에 걸린 종류' + ANY, 'entity', { placeholder: 'pig' }),
+  ]);
+  P('shot_crossbow', G_ITEM, 'shot_crossbow', '쇠뇌를 쏨', [F('item', '쇠뇌' + ANY, 'item', { placeholder: 'crossbow' })]);
+  P('used_totem', G_ITEM, 'used_totem', '불사의 토템이 발동함', [F('item', '토템' + ANY, 'item', { placeholder: 'totem_of_undying' })]);
+
+  // ── 전투 ─────────────────────────────────────────────────
+  const G_FIGHT = '전투';
+  P('kill_entity', G_FIGHT, 'player_killed_entity', '생명체를 처치함', [F('entity', '종류' + ANY, 'entity', { placeholder: 'zombie' })]);
+  P('killed_by', G_FIGHT, 'entity_killed_player', '생명체에게 죽음', [F('entity', '종류' + ANY, 'entity', { placeholder: 'creeper' })]);
+  P('hurt_entity', G_FIGHT, 'player_hurt_entity', '생명체에게 피해를 줌', [
+    F('damage', '한 번의 최소 피해량 (체력 반 칸 = 1)', 'min', { at: 'damage.dealt', placeholder: '18' }),
+    F('entity', '종류' + ANY, 'entity', { placeholder: 'zombie' }),
+  ]);
+  P('entity_hurt_player', G_FIGHT, 'entity_hurt_player', '피해를 받음', [
+    F('taken', '한 번에 받은 최소 피해량', 'min', { at: 'damage.taken', placeholder: '10' }),
+    F('source', '때린 종류' + ANY, 'entity', { at: 'damage.source_entity', placeholder: 'skeleton' }),
+  ]);
+  P('killed_by_arrow', G_FIGHT, 'killed_by_arrow', '화살로 처치함', [
+    F('unique_entity_types', '한 발로 처치한 서로 다른 종류의 최소 수', 'min', { placeholder: '2' }),
+    F('fired_from_weapon', '쏜 무기' + ANY, 'item', { placeholder: 'crossbow' }),
+    F('victims', '처치당한 종류' + ANY, 'entities', { placeholder: 'phantom' }),
+  ]);
+  P('spear_mobs', G_FIGHT, 'spear_mobs', '창으로 여러 생명체를 한 번에 찌름', [F('count', '생명체 수', 'int', { placeholder: '5' })]);
+  P('kill_mob_near_sculk_catalyst', G_FIGHT, 'kill_mob_near_sculk_catalyst', '스컬크 촉매 근처에서 처치함', [
+    F('entity', '종류' + ANY, 'entity', { placeholder: 'zombie' }),
+  ]);
+  P('channeled_lightning', G_FIGHT, 'channeled_lightning', '집전 삼지창으로 번개를 맞힘', [
+    F('victims', '맞은 종류' + ANY, 'entities', { placeholder: 'villager' }),
+  ]);
+  P('lightning_strike', G_FIGHT, 'lightning_strike', '근처에 번개가 침', [
+    F('bystander', '근처에 있던 종류' + ANY, 'entity', { placeholder: 'villager' }),
+  ]);
+  P('target_hit', G_FIGHT, 'target_hit', '과녁 블록을 맞힘', [
+    F('signal_strength', '최소 신호 세기 (15 = 정중앙)', 'min', { placeholder: '15' }),
+    F('projectile', '발사체 종류' + ANY, 'entity', { placeholder: 'arrow' }),
+  ]);
+  P('summoned_entity', G_FIGHT, 'summoned_entity', '생명체를 소환함 (골렘·위더 등)', [
+    F('entity', '종류' + ANY, 'entity', { placeholder: 'iron_golem' }),
+  ]);
+
+  // ── 블록 ─────────────────────────────────────────────────
+  const G_BLOCK = '블록';
+  P('place_block', G_BLOCK, 'placed_block', '블록을 설치함', [
+    F('block', '블록', 'id', { required: true, placeholder: 'beacon', list: 'blocks' }),
+  ], (f) => trigger('placed_block', { location: [{ condition: 'minecraft:block_state_property', block: id(f.block) }] }));
+  P('item_used_on_block', G_BLOCK, 'item_used_on_block', '블록에 아이템을 사용함', [
+    F('block', '블록' + ANY, 'locBlock', { placeholder: 'respawn_anchor' }),
+    F('item', '쓴 아이템' + ANY, 'locItem', { placeholder: 'glowstone' }),
+  ]);
+  P('any_block_use', G_BLOCK, 'any_block_use', '블록을 우클릭함 (모든 경우)', [F('block', '블록' + ANY, 'locBlock', { placeholder: 'lever' })]);
+  P('default_block_use', G_BLOCK, 'default_block_use', '블록을 우클릭함 (블록의 기본 동작)', [F('block', '블록' + ANY, 'locBlock', { placeholder: 'chest' })]);
+  P('allay_drop_item_on_block', G_BLOCK, 'allay_drop_item_on_block', '알레이가 블록에 아이템을 떨어뜨림', [
+    F('block', '블록' + ANY, 'locBlock', { placeholder: 'note_block' }),
+    F('item', '떨어뜨린 아이템' + ANY, 'locItem', { placeholder: 'cake' }),
+  ]);
+  P('enter_block', G_BLOCK, 'enter_block', '블록 안에 들어감', [F('block', '블록' + ANY, 'id', { placeholder: 'sweet_berry_bush', list: 'blocks' })]);
+  P('slide_down_block', G_BLOCK, 'slide_down_block', '블록을 타고 미끄러져 내려옴', [F('block', '블록' + ANY, 'id', { placeholder: 'honey_block', list: 'blocks' })]);
+  P('bee_nest_destroyed', G_BLOCK, 'bee_nest_destroyed', '벌집을 부숨', [
+    F('block', '블록' + ANY, 'id', { placeholder: 'bee_nest', list: 'blocks' }),
+    F('item', '쓴 도구' + ANY, 'item', { placeholder: 'diamond_axe' }),
+    F('num_bees_inside', '안에 있던 벌의 최소 수', 'min', { placeholder: '3' }),
+  ]);
+  P('construct_beacon', G_BLOCK, 'construct_beacon', '신호기를 완성함', [F('level', '최소 단계 (1~4)', 'min', { placeholder: '4' })]);
+
+  // ── 이동·장소 ────────────────────────────────────────────
+  const G_MOVE = '이동·장소';
+  P('reach_location', G_MOVE, 'location', '어떤 곳에 있음', [
+    F('dimension', '차원', 'id', { placeholder: 'the_nether', list: 'dimensions' }),
+    F('biome', '생물 군계', 'item', { placeholder: 'cherry_grove', list: 'biomes' }),
+    F('structure', '구조물', 'item', { placeholder: 'village_plains', list: 'structures' }),
+    F('box', '좌표 상자', 'box'),
+  ], (f) => trigger('location', {
+    player: nonEmpty({
+      location: nonEmpty({
+        position: box(f.box),
+        dimension: f.dimension ? id(f.dimension) : undefined,
+        biomes: ids(f.biome),
+        structures: ids(f.structure),
+      }),
+    }),
+  }));
+  P('change_dimension', G_MOVE, 'changed_dimension', '다른 차원으로 넘어감', [
+    F('from', '떠난 차원' + ANY, 'id', { placeholder: 'overworld', list: 'dimensions' }),
+    F('to', '도착한 차원' + ANY, 'id', { placeholder: 'the_end', list: 'dimensions' }),
+  ]);
+  P('nether_travel', G_MOVE, 'nether_travel', '네더를 거쳐 오버월드에서 멀리 이동함', [F('distance', '최소 거리 (블록)', 'dist', { placeholder: '7000' })]);
+  P('fall_from_height', G_MOVE, 'fall_from_height', '높은 곳에서 떨어지고도 살아남음', [F('distance', '최소 거리 (블록)', 'dist', { placeholder: '50' })]);
+  P('fall_after_explosion', G_MOVE, 'fall_after_explosion', '폭발·돌풍에 날려 간 뒤 착지함', [
+    F('distance', '최소 거리 (블록)', 'dist', { placeholder: '8' }),
+    F('cause', '날려 보낸 종류' + ANY, 'entity', { placeholder: 'wind_charge' }),
+  ]);
+  P('ride_entity_in_lava', G_MOVE, 'ride_entity_in_lava', '탈것을 타고 용암 위를 이동함', [F('distance', '최소 거리 (블록)', 'dist', { placeholder: '50' })]);
+  P('levitation', G_MOVE, 'levitation', '공중 부양 상태로 떠오름', [
+    F('distance', '최소 거리 (블록)', 'dist', { placeholder: '50' }),
+    F('duration', '최소 지속 시간 (틱, 20 = 1초)', 'min', { placeholder: '100' }),
+  ]);
+  P('used_ender_eye', G_MOVE, 'used_ender_eye', '엔더의 눈을 던짐', [F('distance', '요새까지의 최소 거리 (블록)', 'min', { placeholder: '100' })]);
+  P('started_riding', G_MOVE, 'started_riding', '탈것에 올라탐', []);
+  P('sleep', G_MOVE, 'slept_in_bed', '침대에서 잠', []);
+  P('avoid_vibration', G_MOVE, 'avoid_vibration', '웅크려서 스컬크 감지체에 들키지 않음', []);
+
+  // ── 생물 ─────────────────────────────────────────────────
+  const G_MOB = '생물';
+  P('breed', G_MOB, 'bred_animals', '동물을 교배함', [
+    F('entity', '새끼 종류' + ANY, 'entity', { at: 'child', placeholder: 'cow' }),
+    F('parent', '부모 종류' + ANY, 'entity', { placeholder: 'cow' }),
+    F('partner', '짝 종류' + ANY, 'entity', { placeholder: 'cow' }),
+  ]);
+  P('tame', G_MOB, 'tame_animal', '동물을 길들임', [F('entity', '종류' + ANY, 'entity', { placeholder: 'wolf' })]);
+  P('cured_zombie_villager', G_MOB, 'cured_zombie_villager', '좀비 주민을 치료함', [
+    F('zombie', '치료 전 종류' + ANY, 'entity', { placeholder: 'zombie_villager' }),
+    F('villager', '치료 후 종류' + ANY, 'entity', { placeholder: 'villager' }),
+  ]);
+  P('player_interacted_with_entity', G_MOB, 'player_interacted_with_entity', '생명체에게 아이템을 사용함 (우클릭)', [
+    F('item', '쓴 아이템' + ANY, 'item', { placeholder: 'shears' }),
+    F('entity', '종류' + ANY, 'entity', { placeholder: 'sheep' }),
+  ]);
+  P('player_sheared_equipment', G_MOB, 'player_sheared_equipment', '가위로 생명체의 장비를 벗김', [
+    F('item', '벗긴 장비' + ANY, 'item', { placeholder: 'wolf_armor' }),
+    F('entity', '종류' + ANY, 'entity', { placeholder: 'wolf' }),
+  ]);
+
+  // ── 기타 ─────────────────────────────────────────────────
+  const G_ETC = '상태·기타';
+  P('stat', G_ETC, 'tick', '통계가 일정 수치에 도달함 (단순 누적)', [
+    F('statType', '통계 종류', 'select', {
+      required: true,
+      options: [
+        ['killed', '처치한 수 (생명체)'],
+        ['killed_by', '죽은 수 (생명체에게)'],
+        ['mined', '캔 수 (블록)'],
+        ['crafted', '만든 수 (아이템)'],
+        ['used', '쓴 수 (아이템)'],
+        ['broken', '망가뜨린 수 (아이템)'],
+        ['picked_up', '주운 수 (아이템)'],
+        ['dropped', '버린 수 (아이템)'],
+        ['custom', '기타 (play_time, jump, deaths 등)'],
+      ],
+    }),
+    F('stat', '대상 id', 'id', { required: true, placeholder: 'zombie', list: 'stat' }),
+    F('value', '목표 수치', 'min', { required: true, placeholder: '100' }),
+  ], (f) => trigger('tick', {
+    player: {
+      type_specific: {
+        type: 'minecraft:player',
+        stats: [{ type: id(f.statType || 'killed'), stat: id(f.stat), value: min(f.value) }],
+      },
+    },
+  }));
+  P('effects_changed', G_ETC, 'effects_changed', '상태 효과가 생기거나 사라짐', [
+    F('effects', '가지고 있어야 할 효과' + ANY, 'effects', { placeholder: 'speed, strength' }),
+    F('source', '효과를 준 종류' + ANY, 'entity', { placeholder: 'elder_guardian' }),
+  ]);
+  P('hero_of_the_village', G_ETC, 'hero_of_the_village', '습격을 막아 마을의 영웅이 됨', []);
+  P('voluntary_exile', G_ETC, 'voluntary_exile', '습격대 대장을 처치해 흉조를 받음', []);
+  P('tick', G_ETC, 'tick', '즉시 (접속하면 바로 달성)', []);
+  P('impossible', G_ETC, 'impossible', '스스로는 달성되지 않음 (명령어·함수로만 부여)', []);
+
+  /** 이 파일이 담고 있는 바닐라 트리거 이름들. */
+  function coveredTriggers() {
+    return Array.from(new Set(Object.values(PRESETS).map((p) => p.trigger))).sort();
+  }
+
+  /** 화면의 선택 상자용: [{ group, options: [[key, label]] }] */
+  function presetGroups() {
+    const groups = [];
+    for (const [key, p] of Object.entries(PRESETS)) {
+      let g = groups.find((x) => x.group === p.group);
+      if (!g) groups.push(g = { group: p.group, options: [] });
+      g.options.push([key, p.label]);
+    }
+    return groups;
+  }
+
+  const api = { PRESETS, coveredTriggers, presetGroups, id, list, ids, num, min, clean, nonEmpty, trigger };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.AMPresets = api;
+})(typeof window !== 'undefined' ? window : globalThis);
