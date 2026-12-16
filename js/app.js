@@ -560,6 +560,7 @@
         check(adv, 'showToast', '달성 알림 띄우기'),
         check(adv, 'announce', '채팅에 알리기'),
         check(adv, 'hidden', '달성 전까지 숨기기')),
+      iconComponentsBox(adv),
       displayDetails(adv));
   }
 
@@ -581,31 +582,95 @@
   }
 
   /** 표시의 세부: 글 꾸밈, 아이콘 개수와 구성 요소, 통계 전송. */
+  // ── 아이콘 구성 요소 ──
+  // 아이콘 아이템에 붙는 꾸밈 (마법 부여 광택, 머리 주인, 염색 색 등). 자주 쓰는 것은 우리말로 고른다.
+  const COMMON_COMPONENTS = [
+    ['enchantment_glint_override', '마법 부여 광택 (반짝임)', true],
+    ['item_model', '아이템 모델 (리소스팩의 모양으로 바꾸기)'],
+    ['custom_model_data', '사용자 지정 모델 값 (리소스팩용)'],
+    ['profile', '머리 주인 (플레이어 머리)'],
+    ['dyed_color', '염색 색 (가죽 갑옷 등)'],
+    ['potion_contents', '물약 내용 (물약 종류·색)'],
+    ['enchantments', '마법 부여'],
+    ['stored_enchantments', '책에 담긴 마법 부여'],
+    ['trim', '갑옷 장식'],
+    ['banner_patterns', '현수막 무늬'],
+    ['base_color', '방패 바탕색'],
+    ['firework_explosion', '폭죽 탄약 모양'],
+    ['map_color', '지도 색'],
+    ['damage', '닳은 정도 (내구도 막대)'],
+    ['charged_projectiles', '장전된 발사체 (쇠뇌)'],
+    ['bundle_contents', '꾸러미 내용'],
+    ['pot_decorations', '도자기 무늬'],
+    ['instrument', '염소 뿔 소리'],
+  ];
+  const COLOR_COMPONENTS = new Set(['minecraft:dyed_color', 'minecraft:map_color']);
+
+  function iconComponentsBox(adv) {
+    if (!adv.iconComponents) adv.iconComponents = {};
+    const value = adv.iconComponents;
+    const format = AM.targets(state.project)[0];
+    const S = T.of(format);
+    const node = T.typeAt(S, AM.rootOf(format, 'advancement'),
+      { display: { icon: { id: 'minecraft:diamond', components: value } } }, ['display', 'icon', 'components']);
+    if (!node) return null;
+    const map = T.fieldsOf(S, node, value, null).maps[0];
+    // 고른 버전 모두에 있는 구성 요소만 내놓는다.
+    const available = AM.targets(state.project)
+      .map((v) => Object.keys(T.of(v).disp['minecraft:data_component'] || {}))
+      .reduce((x, y) => x.filter((k) => y.includes(k)));
+    const label = (id) => {
+      const found = COMMON_COMPONENTS.find((c) => 'minecraft:' + c[0] === id);
+      return found ? found[1] : id.replace(/^minecraft:/, '');
+    };
+    const add = (name) => {
+      const key = 'minecraft:' + name;
+      if (!name || key in value) return;
+      const preset = COMMON_COMPONENTS.find((c) => c[0] === name);
+      value[key] = preset && preset.length > 2 ? preset[2] : T.defaultValue(S, map.t, { obj: value, key: key, parent: null });
+    };
+    const left = (name) => available.includes(name) && !('minecraft:' + name in value);
+    const common = COMMON_COMPONENTS.filter((c) => left(c[0])).map((c) => [c[0], c[1]]);
+    const others = available.filter((name) => left(name) && !COMMON_COMPONENTS.some((c) => c[0] === name)).sort().map((name) => [name, name]);
+
+    const rows = Object.keys(value).map((key) => h('div', { class: 'extra' },
+      h('div', { class: 'extra-head' },
+        h('strong', null, label(key)),
+        h('span', { class: 'hint' }, key),
+        h('button', { type: 'button', class: 'small danger', onclick: () => { delete value[key]; rerender(); } }, '빼기')),
+      COLOR_COMPONENTS.has(key) && typeof value[key] === 'number'
+        ? h('label', { class: 'color-pick' }, '색 고르기 ',
+          h('input', {
+            type: 'color', value: '#' + (value[key] & 0xffffff).toString(16).padStart(6, '0'),
+            onchange: (e) => { value[key] = parseInt(e.target.value.slice(1), 16); rerender(); },
+          }))
+        : null,
+      h('div', { class: 'tree' },
+        editNode(S, map.t, value[key], (v) => { value[key] = v; }, { obj: value, key: key, parent: null }, 0))));
+
+    return h('div', { class: 'extras' },
+      h('div', { class: 'extras-title' }, '아이콘 구성 요소 (선택)'),
+      h('p', { class: 'hint' }, '아이콘 아이템에 붙이는 꾸밈입니다. 반짝이게 하거나, 플레이어 머리·염색 색·리소스팩 모양 등을 정합니다.'),
+      rows,
+      h('div', { class: 'tree-add' },
+        dropdown(() => '', add,
+          [['', '+ 구성 요소 넣기']].concat(
+            common.length ? [{ group: '자주 쓰는 것', options: common }] : [],
+            others.length ? [{ group: '그 밖의 것 (영어 이름, ' + others.length + '가지)', options: others }] : []),
+          { rerender: true })));
+  }
+
   function displayDetails(adv) {
     const s = adv.titleStyle;
     const d = adv.descStyle;
     const used = !!(s.color || s.bold || s.italic || s.underlined || d.color || d.bold || d.italic || d.underlined
-      || String(adv.iconCount || '').trim() || Object.keys(adv.iconComponents || {}).length || adv.telemetry);
-    // 아이콘 구성 요소는 게임 규격에서 넣을 수 있는 것을 전부 내놓는다.
-    const format = AM.targets(state.project)[0];
-    const S = T.of(format);
-    const find = (node, value, key) => T.fieldsOf(S, node, value, null).fixed.find((f) => f.key === key);
-    const display = find(AM.rootOf(format, 'advancement'), {}, 'display');
-    const icon = display && find(display.t, {}, 'icon');
-    const components = icon && find(icon.t, {}, 'components');
-    if (!adv.iconComponents) adv.iconComponents = {};
+      || String(adv.iconCount || '').trim() || adv.telemetry);
     return h('details', { class: 'more', open: used },
-      h('summary', null, '표시 세부 설정 (글 색·꾸밈, 아이콘 개수·구성 요소)'),
+      h('summary', null, '표시 세부 설정 (글 색·꾸밈, 아이콘 개수)'),
       styleRow('제목', s),
       styleRow('설명', d),
       h('div', { class: 'grid', style: 'margin-top:12px' },
         field('아이콘 개수', text(adv, 'iconCount', { placeholder: '1', number: true }), { hint: '아이콘 오른쪽 아래에 보이는 숫자 (1~99)' })),
-      components
-        ? h('div', { style: 'margin-top:12px' },
-          h('div', { class: 'extras-title' }, '아이콘 구성 요소 (마법 부여 광택, 머리 주인, 물약 색 등)'),
-          h('div', { class: 'tree' },
-            editNode(S, components.t, adv.iconComponents, (v) => { adv.iconComponents = v; }, { obj: { components: adv.iconComponents }, key: 'components', parent: null }, 0)))
-        : null,
       h('div', { class: 'checks', style: 'margin-top:12px' },
         check(adv, 'telemetry', '달성 기록을 통계 전송에 포함 (보통 끔)')));
   }
