@@ -61,9 +61,41 @@
   /** 추천 목록을 한 번에 그리는 개수. 끝까지 내리면 이만큼씩 더 그린다. */
   const SUGGEST_PAGE = 100;
 
+  /**
+   * 아이템 그림이 있는 곳. Rendermite 가 버전별로 그려 무료로 제공하는 그림을 그대로 불러 쓴다.
+   * (그림 자체는 이 저장소에 담지 않는다. 인터넷이 안 되면 그림만 안 보인다)
+   */
+  const ICON_BASE = 'https://assets.rendermite.dev/icons/';
+
+  const listName = (list) => (typeof list === 'function' ? list() : list);
+
+  /** 목록 종류와 id 로 그림 주소를 만든다. 그림이 없는 종류면 빈 글. */
+  function iconUrl(list, value) {
+    const name = listName(list);
+    if (name !== 'items' && name !== 'blocks' && name !== 'entities') return '';
+    const version = state.project.version === '26.2' ? '26.2' : '1.21.11';
+    // 생명체는 따로 그림이 없어서 생성 알 그림으로 대신한다.
+    const file = name === 'entities' ? value + '_spawn_egg' : value;
+    return ICON_BASE + version + '/items/minecraft/' + file + '.webp';
+  }
+
+  function iconImg(list, value) {
+    const url = iconUrl(list, value);
+    if (!url) return null;
+    return h('img', {
+      class: 'item-icon',
+      src: url,
+      alt: '',
+      loading: 'lazy',
+      referrerpolicy: 'no-referrer',
+      // 그림이 없는 것(물, 불, 플레이어 등)은 자리만 비워 둔다.
+      onerror: (e) => { e.target.style.visibility = 'hidden'; },
+    });
+  }
+
   /** list 는 목록 이름이거나, 그때그때 목록 이름을 돌려주는 함수. */
   function suggestionList(list) {
-    const name = typeof list === 'function' ? list() : list;
+    const name = listName(list);
     // "둘 다"일 때는 두 버전에 모두 있는 것만 보여 준다. (26.2 는 1.21.11 의 것을 모두 포함한다)
     const version = state.project.version === '26.2' ? '26.2' : '1.21.11';
     const byVersion = (window.AMIds && window.AMIds[version]) || {};
@@ -84,16 +116,29 @@
       onclick: (e) => e.preventDefault(), // 이름표(label)가 입력칸을 다시 눌러 목록이 또 열리지 않게 한다
       onscroll: () => { if (box.scrollTop + box.clientHeight >= box.scrollHeight - 60) renderMore(); },
     });
-    const wrap = h('div', { class: 'suggest-wrap' }, input, box);
+    const preview = h('span', { class: 'icon-preview', hidden: true });
+    const wrap = h('div', { class: 'suggest-wrap with-icons' }, preview, input, box);
     let active = -1;
     let found = [];
     let shown = 0;
+
+    /** 입력칸에 적힌 것들의 그림을 칸 왼쪽에 보여 준다. (목록에 있는 이름만, 최대 4개) */
+    function showPreview() {
+      const known = new Set(suggestionList(list));
+      const names = (multi ? input.value.split(',') : [input.value])
+        .map((v) => v.trim().toLowerCase().replace(/^minecraft:/, ''))
+        .filter((v) => known.has(v))
+        .slice(0, 4);
+      const imgs = names.map((v) => iconImg(list, v)).filter(Boolean);
+      preview.replaceChildren(...imgs);
+      preview.hidden = imgs.length === 0;
+    }
 
     /** 아직 그리지 않은 항목을 한 묶음 더 그린다. */
     function renderMore() {
       const next = found.slice(shown, shown + SUGGEST_PAGE);
       shown += next.length;
-      box.append(...next.map((v) => h('li', { role: 'option', onclick: () => choose(v) }, v)));
+      box.append(...next.map((v) => h('li', { role: 'option', onclick: () => choose(v) }, iconImg(list, v), v)));
     }
 
     const lastPart = () => (multi ? input.value.split(',').pop() : input.value);
@@ -142,12 +187,24 @@
       options[active].scrollIntoView({ block: 'nearest' });
     }
 
+    input.addEventListener('input', showPreview);
+    showPreview();
     input.addEventListener('focus', () => open(true));
     input.addEventListener('click', () => { if (box.hidden) open(true); });
     input.addEventListener('input', () => open(false));
     input.addEventListener('blur', close);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') return close();
+      if (e.key === 'Tab' && !e.shiftKey && !box.hidden) {
+        // 아무것도 치지 않았거나 이미 완성된 글이면 평소처럼 다음 칸으로 넘어간다.
+        const typed = query();
+        const pick = active >= 0 ? box.querySelectorAll('li[role="option"]')[active].textContent : found[0];
+        if (typed && pick && pick !== typed) {
+          e.preventDefault();
+          choose(pick);
+        }
+        return;
+      }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         if (box.hidden) open(false);

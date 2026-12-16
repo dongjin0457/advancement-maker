@@ -191,7 +191,13 @@ textarea { min-height: 130px; font-family: Consolas, "D2Coding", monospace; font
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
-.suggest li { padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+.suggest li { padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.item-icon { width: 24px; height: 24px; flex: none; object-fit: contain; }
+.suggest-wrap.with-icons { display: flex; align-items: center; gap: 6px; }
+.suggest-wrap.with-icons > input { flex: 1; min-width: 0; }
+.icon-preview { display: flex; gap: 2px; flex: none; }
+.icon-preview[hidden] { display: none; }
+.icon-preview .item-icon { width: 28px; height: 28px; }
 .suggest li:hover, .suggest li.active { background: var(--accent-soft); }
 .suggest li.selected { font-weight: 600; color: var(--accent); }
 .suggest li.group { cursor: default; color: var(--muted); font-size: 12px; padding-top: 10px; }
@@ -255,6 +261,9 @@ pre {
 
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .empty-state { text-align: center; color: var(--muted); padding: 48px 16px; }
+
+.credit { max-width: 1280px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12px; }
+.credit a { color: inherit; }
 
 @media (max-width: 860px) {
   .layout { grid-template-columns: minmax(0, 1fr); padding: 12px 12px 60px; }
