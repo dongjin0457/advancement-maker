@@ -303,6 +303,8 @@ details.more { margin-top: 14px; }
 .groups { margin-top: 12px; display: grid; gap: 10px; }
 .groups > button { justify-self: start; }
 
+.suggest li input.pick { flex: none; width: 16px; height: 16px; margin: 0; pointer-events: none; }
+
 .credit { max-width: 1280px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12px; }
 .credit a { color: inherit; }
 

@@ -140,7 +140,11 @@
     function renderMore() {
       const next = found.slice(shown, shown + SUGGEST_PAGE);
       shown += next.length;
-      box.append(...next.map((v) => h('li', { role: 'option', onclick: () => choose(v) }, iconImg(list, v), v)));
+      box.append(...next.map((v) => h('li', { role: 'option', 'data-v': v, onclick: () => choose(v) },
+        // 여러 개를 고르는 칸은 체크 표시로 고른 것을 보여 주고, 눌러도 목록이 닫히지 않는다.
+        multi ? h('input', { type: 'checkbox', class: 'pick', tabindex: '-1' }) : null,
+        iconImg(list, v), v)));
+      markPicked();
     }
 
     const lastPart = () => (multi ? input.value.split(',').pop() : input.value);
@@ -151,16 +155,54 @@
       active = -1;
     }
 
-    function choose(value) {
-      if (multi) {
-        const parts = input.value.split(',');
-        parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + value;
-        input.value = parts.join(',');
-      } else {
-        input.value = value;
-      }
+    const plain = (s) => s.trim().toLowerCase().replace(/^minecraft:/, '');
+    /** 입력칸에 적힌 것들. 같은 것이 두 번 적혀 있으면 하나만 남긴다. */
+    const parts = () => {
+      const seen = new Set();
+      return input.value.split(',').map((s) => s.trim()).filter((s) => {
+        if (!s || seen.has(plain(s))) return false;
+        seen.add(plain(s));
+        return true;
+      });
+    };
+    let quiet = false; // 값만 바꾸고 목록은 다시 그리지 않을 때
+
+    /** 목록의 체크 표시를 입력칸의 내용과 맞춘다. */
+    function markPicked() {
+      if (!multi) return;
+      const picked = new Set(parts().map(plain));
+      box.querySelectorAll('li[role="option"]').forEach((li) => {
+        li.querySelector('input.pick').checked = picked.has(li.getAttribute('data-v'));
+      });
+    }
+
+    function setQuietly(value) {
+      input.value = value;
+      quiet = true;
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      close();
+      quiet = false;
+    }
+
+    /** addOnly: 탭·엔터로 완성할 때. 이미 고른 것이라도 빼지 않는다. */
+    function choose(value, addOnly) {
+      if (!multi) {
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return close();
+      }
+      const now = parts();
+      // 치다 만 글자(목록에 없는 마지막 토막)는 고른 것으로 바꾼다.
+      const known = new Set(suggestionList(list));
+      const typing = !/,\s*$/.test(input.value) && now.length > 0
+        && !now[now.length - 1].startsWith('#') && !known.has(plain(now[now.length - 1]));
+      if (typing) now.pop();
+      const at = now.findIndex((p) => plain(p) === value);
+      if (at < 0) now.push(value);
+      else if (!addOnly) now.splice(at, 1);
+      // 끝에 쉼표를 두어 바로 다음 것을 치거나 고를 수 있게 한다. (칸을 벗어나면 정리된다)
+      setQuietly(now.length ? now.join(', ') + ', ' : '');
+      markPicked();
+      if (typing) open(true);
     }
 
     function open(showAll) {
@@ -193,8 +235,15 @@
     showPreview();
     input.addEventListener('focus', () => open(true));
     input.addEventListener('click', () => { if (box.hidden) open(true); });
-    input.addEventListener('input', () => open(false));
-    input.addEventListener('blur', close);
+    input.addEventListener('input', () => { if (!quiet) open(false); });
+    input.addEventListener('blur', () => {
+      close();
+      // 여러 개 고르기: 끝에 남은 쉼표를 지우고, 직접 적다가 겹친 것도 하나로 줄인다.
+      if (multi) {
+        const tidy = parts().join(', ');
+        if (tidy !== input.value) setQuietly(tidy);
+      }
+    });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') return close();
       if (e.key === 'Tab' && !e.shiftKey && !box.hidden) {
@@ -203,7 +252,7 @@
         const pick = active >= 0 ? box.querySelectorAll('li[role="option"]')[active].textContent : found[0];
         if (typed && pick && pick !== typed) {
           e.preventDefault();
-          choose(pick);
+          choose(pick, true);
         }
         return;
       }
@@ -214,7 +263,7 @@
       }
       if (e.key === 'Enter' && !box.hidden && active >= 0) {
         e.preventDefault();
-        choose(box.querySelectorAll('li[role="option"]')[active].textContent);
+        choose(box.querySelectorAll('li[role="option"]')[active].textContent, true);
       }
     });
     return wrap;
@@ -618,11 +667,32 @@
       body);
   }
 
+  /** [값, 이름] 목록을 이름의 가나다순으로. */
+  function byName(options) {
+    return options.slice().sort((x, y) => x[1].localeCompare(y[1], 'ko'));
+  }
+
   function vanillaBody(c) {
     const preset = AM.PRESETS[c.preset] || AM.PRESETS.have_item;
+    // 분류를 고르면 그 분류만, 안 고르면 전체를 가나다순으로 보여 준다.
+    const groups = AM.presetGroups();
+    const all = groups.flatMap((g) => g.options);
+    const category = groups.some((g) => g.group === c.presetGroup) ? c.presetGroup : '';
+    const shownOptions = byName(category ? groups.find((g) => g.group === category).options : all);
+    // 지금 고른 것이 그 분류에 없어도 사라지지 않게 맨 위에 둔다.
+    if (!shownOptions.some(([key]) => key === c.preset)) {
+      const current = all.find(([key]) => key === c.preset);
+      if (current) shownOptions.unshift([current[0], current[1] + ' (다른 분류)']);
+    }
     return [
-      field('무엇을 하면', select(c, 'preset', AM.presetGroups(), { rerender: true }),
-        { hint: '바닐라 트리거: minecraft:' + preset.trigger }),
+      h('div', { class: 'grid' },
+        field('분류', dropdown(
+          () => category,
+          (v) => { c.presetGroup = v; },
+          [['', '전체 (' + all.length + ')']].concat(groups.map((g) => [g.group, g.group + ' (' + g.options.length + ')'])),
+          { rerender: true }), { hint: '고르면 그 분류의 것만 보입니다.' }),
+        field('무엇을 하면', select(c, 'preset', shownOptions, { rerender: true }),
+          { hint: '가나다순 · 바닐라 트리거: minecraft:' + preset.trigger })),
       preset.fields.length
         ? h('div', { class: 'grid', style: 'margin-top:12px' }, preset.fields.map((f) => presetField(c, f)))
         : null,
@@ -705,7 +775,7 @@
       return field(label + ' (비우면 어디든)', h('div', { class: 'box' },
         ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map((k) => text(b, k, { placeholder: k, number: true }))), { wide: true });
     }
-    const hint = f.type === 'ids' ? '여러 개는 쉼표로 구분. 태그는 # 을 붙입니다.' : undefined;
+    const hint = f.type === 'ids' ? '목록에서 여러 개를 체크할 수 있습니다. 직접 적을 땐 쉼표로 구분, 태그는 # 을 붙입니다.' : undefined;
     // 통계의 대상은 통계 종류에 따라 추천 목록이 달라진다.
     const list = f.list === 'stat' ? () => statList(c.fields.statType) : f.list;
     return field(label, text(c.fields, f.key, {
@@ -857,7 +927,7 @@
             options.push(['minecraft:' + p.trigger, (p.trigger === 'tick' ? '매 틱 (조건을 채우면 달성)' : p.label) + ' — ' + p.trigger]);
           }
           const current = String(value || '').includes(':') ? value : 'minecraft:' + value;
-          return dropdown(() => current, (v) => { set(v); }, options, { rerender: true });
+          return dropdown(() => current, (v) => { set(v); }, byName(options), { rerender: true });
         }
         if (!n.id) return input;
         const list = REG_LISTS[n.id] || S.reg[n.id];
