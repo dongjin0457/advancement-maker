@@ -805,6 +805,72 @@
   }
 
   /** 추가 조건: 종류를 고르면 칸이 생기고, 채우면 조건 json 의 알맞은 자리에 들어간다. */
+  // ── 세부 상태(NBT) 고르기 ──
+  /** 자주 보는 상태의 우리말 풀이. 없는 것은 영어 이름 그대로 보인다. */
+  const NBT_KO = {
+    powered: '충전됨 (크리퍼)', ignited: '불이 붙어 곧 터짐', Sitting: '앉아 있음', Sleeping: '자는 중', Sheared: '털이 깎임',
+    HasNectar: '꿀을 묻힘', HasStung: '침을 쏨', IsScreamingGoat: '비명 지르는 염소', Tame: '길들여짐', Size: '크기 (0 이 가장 작음)',
+    CanBreakDoors: '문을 부술 수 있음', LeftHanded: '왼손잡이', PersistenceRequired: '사라지지 않음', NoAI: '움직이지 않음 (NoAI)',
+    Silent: '소리를 내지 않음', Glowing: '빛나는 윤곽', Invulnerable: '무적', NoGravity: '중력 없음', OnGround: '땅에 닿아 있음',
+    Health: '체력', Fire: '불이 남은 시간 (틱)', Air: '남은 숨', CustomNameVisible: '이름이 항상 보임', CanPickUpLoot: '아이템을 주울 수 있음',
+    Age: '나이 (음수면 새끼)', InLove: '사랑에 빠진 시간 (틱)', IsBaby: '새끼임', Variant: '변종', variant: '변종', Color: '색',
+    CollarColor: '목줄 색', crit: '치명타', inGround: '땅에 박힘', pickup: '주울 수 있는지', Fuse: '터지기까지 (틱)', ExplosionRadius: '폭발 반경',
+    Team: '팀', FallFlying: '겉날개로 나는 중', foodLevel: '허기', Score: '점수', SelectedItemSlot: '고른 핫바 칸 (0~8)',
+    playerGameType: '게임 모드', seenCredits: '엔딩을 봄', XpLevel: '경험 레벨', AbsorptionAmount: '흡수 체력',
+    HasVisualFire: '불타는 모습', TicksFrozen: '얼어붙은 시간 (틱)', PortalCooldown: '차원문 대기 시간', Saddle: '안장',
+    EatingHaystack: '먹는 중', Bred: '교배로 태어남', ChestedHorse: '상자를 닮', Strength: '힘 (라마)', Anger: '화남',
+    AngerTime: '화가 남은 시간', anger_end_time: '화가 끝나는 때', IsImmuneToZombification: '좀비화되지 않음', Johnny: '조니 (변명자)',
+    PatrolLeader: '순찰대 대장', Patrolling: '순찰 중', BatFlags: '매달려 있음 (1)', PlayerCreated: '플레이어가 만듦', Peek: '열린 정도 (셜커)',
+    Invul: '무적 시간 (위더)', carriedBlockState: '든 블록 (엔더맨)', DeathTime: '죽는 중인 시간', HurtTime: '맞은 뒤 시간',
+  };
+  const nbtLabel = (name) => (NBT_KO[name] ? NBT_KO[name] + ' — ' + name : name);
+
+  function nbtStatesBox(c, ex) {
+    if (!Array.isArray(ex.fields.states)) ex.fields.states = [];
+    const picked = ex.fields.states;
+    const ids = AM.extraEntityIds(c, ex);
+    const all = AM.nbtStates(state.project, ids);
+    const left = all.filter((s) => !picked.some((p) => p.name === s.name));
+    // 우리말 풀이가 있는 것을 먼저, 가나다순으로.
+    const named = left.filter((s) => NBT_KO[s.name]).sort((x, y) => NBT_KO[x.name].localeCompare(NBT_KO[y.name], 'ko'));
+    const rest = left.filter((s) => !NBT_KO[s.name]);
+    const who = ids.length === 0 ? '종류를 정하지 않아 모든 생명체의 상태가 다 보입니다. 위의 종류 칸을 채우면 그 생명체에 쓸 수 있는 것만 나옵니다.'
+      : ids[0] === 'player' ? '플레이어에 쓸 수 있는 상태입니다.'
+        : ids.join(', ') + ' 에 쓸 수 있는 상태입니다.';
+
+    const valueInput = (s) => {
+      const kind = Array.isArray(s.kind) ? s.kind[0] : s.kind;
+      if (kind === 'b') {
+        if (s.value === undefined) s.value = 'true';
+        return select(s, 'value', [['true', '예'], ['false', '아니오']]);
+      }
+      if (kind === 'e' || kind === 'E') {
+        const options = kind === 'e' ? s.kind[1].map((v) => [v, v]) : s.kind[2].map(([n, v]) => [String(v), n + ' (' + v + ')']);
+        if (s.value === undefined && options.length) s.value = options[0][0];
+        return select(s, 'value', options);
+      }
+      if (kind === 'S') return text(s, 'value', { placeholder: '글' });
+      if (kind === 'o') return text(s, 'value', { placeholder: '값을 NBT 로 직접 적기. 예: {profession:"minecraft:farmer"}' });
+      return text(s, 'value', { placeholder: '숫자 (정확히 이 값일 때)', number: true });
+    };
+
+    return h('div', { class: 'nbt-states' },
+      h('div', { class: 'extras-title' }, '상태 고르기'),
+      h('p', { class: 'hint' }, who + ' 값이 정확히 같을 때만 통과합니다.'),
+      picked.map((s) => h('div', { class: 'nbt-row' },
+        h('span', { class: 'nbt-name' }, nbtLabel(s.name)),
+        valueInput(s),
+        h('button', { type: 'button', class: 'small danger', onclick: () => { ex.fields.states = picked.filter((y) => y !== s); rerender(); } }, '빼기'))),
+      left.length
+        ? dropdown(() => '', (name) => {
+          const s = all.find((y) => y.name === name);
+          if (s) picked.push({ name: s.name, kind: s.kind });
+        }, [['', '+ 상태 넣기 (' + left.length + '가지)']].concat(
+          named.length ? [{ group: '우리말 풀이가 있는 것', options: named.map((s) => [s.name, nbtLabel(s.name)]) }] : [],
+          rest.length ? [{ group: '그 밖의 것 (영어 이름)', options: rest.map((s) => [s.name, s.name]) }] : []), { rerender: true })
+        : null);
+  }
+
   function extrasBlock(c) {
     const groups = AM.extraGroups(c.preset);
     if (!c.extras) c.extras = [];
@@ -825,8 +891,9 @@
       return h('div', { class: 'extra' + (usable ? '' : ' unused') },
         h('div', { class: 'extra-head' }, h('strong', null, x.label), remove),
         usable ? null : h('p', { class: 'hint' }, '지금 고른 "무엇을 하면"에는 붙일 수 없어 무시됩니다.'),
+        targets.length > 1 ? h('div', { class: 'grid' }, field('어느 것에', select(ex, 'on', targets, { rerender: true }))) : null,
+        x.states ? nbtStatesBox(c, ex) : null,
         h('div', { class: 'grid' },
-          targets.length > 1 ? field('어느 것에', select(ex, 'on', targets)) : null,
           x.fields.map((f) => presetField(ex, f, AM.extraFieldTags(c.preset, ex, f)))));
     });
 
@@ -860,12 +927,13 @@
     const hint = [
       f.type === 'ids' ? '목록에서 여러 개를 체크할 수 있습니다. 직접 적을 땐 쉼표로 구분.' : '',
       !idField ? '' : tagRegistry ? '#태그 가능 — # 을 치면 태그만 보입니다.' : '#태그는 쓸 수 없는 칸입니다.',
+      f.hint || '',
     ].filter(Boolean).join(' ') || undefined;
     // 통계의 대상은 통계 종류에 따라 추천 목록이 달라진다.
     const list = f.list === 'stat' ? () => statList(c.fields.statType) : f.list;
     return field(label, text(c.fields, f.key, {
       placeholder: f.placeholder, number: f.type === 'number', list: list, multi: f.type === 'ids', tags: tagRegistry,
-    }), { hint: hint });
+    }), { hint: hint, wide: !!f.wide });
   }
 
   function statList(statType) {

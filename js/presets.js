@@ -101,6 +101,7 @@
     item: { type: 'ids', list: 'items', to: item },
     items: { type: 'ids', list: 'items', to: (v) => { const i = item(v); return i ? [i] : undefined; } },
     id: { type: 'id', to: (v) => id(v) || undefined },
+    nbt: { type: 'nbt', to: (v) => (nbtInner(v) ? String(v).trim() : undefined) },
     min: { type: 'number', to: min },
     dist: { type: 'number', to: (v) => { const m = min(v); return m ? { absolute: m } : undefined; } },
     int: { type: 'number', to: num },
@@ -129,6 +130,43 @@
   };
 
   /** 입력칸 하나. at 을 생략하면 key 가 곧 조건 json 의 항목 이름이다. */
+  // ── NBT ──
+  // 생명체가 저장하는 세부 값으로 가려낸다 (예: 충전된 크리퍼). "{이름:값}" 꼴의 글이다.
+
+  /** 중괄호 안쪽만. 꼴이 아니면 null */
+  function nbtInner(s) {
+    const t = String(s || '').trim();
+    return t.startsWith('{') && t.endsWith('}') ? t.slice(1, -1).trim() : null;
+  }
+
+  /** NBT 두 개를 하나로 잇는다. */
+  function joinNbt(a, b) {
+    const parts = [a, b].map(nbtInner).filter((x) => x);
+    return parts.length ? '{' + parts.join(',') + '}' : undefined;
+  }
+
+  /** NBT 글이 잘못됐으면 그 이유, 괜찮으면 빈 글. (괄호·따옴표 짝만 본다) */
+  function nbtProblem(s) {
+    const t = String(s || '').trim();
+    if (!t) return '';
+    if (nbtInner(t) === null) return '{ 로 시작해 } 로 끝나야 합니다. 예: {powered:1b}';
+    const stack = [];
+    let quote = '';
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (quote) {
+        if (ch === '\\') i++;
+        else if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '{' || ch === '[') stack.push(ch);
+      else if (ch === '}' || ch === ']') {
+        if (stack.pop() !== (ch === '}' ? '{' : '[')) return '괄호의 짝이 맞지 않습니다.';
+      }
+    }
+    if (quote) return '따옴표가 닫히지 않았습니다.';
+    return stack.length ? '괄호의 짝이 맞지 않습니다.' : '';
+  }
+
   function F(key, label, kind, more) {
     const k = KINDS[kind];
     return Object.assign({ key: key, label: label, kind: kind, type: k.type, list: k.list }, more);
@@ -499,6 +537,37 @@
     F('box', '좌표 상자', 'box'),
   ], (f) => nonEmpty({ location: locationOf(f) }));
 
+  // 세부 상태(NBT). 상태 목록은 화면이 고른 생명체에 맞춰 내놓고, 여기서는 고른 것을 글로 만든다.
+  const NBT_SUFFIX = { B: 'b', s: 's', i: '', l: 'L', f: 'f', d: 'd' };
+
+  /** 고른 상태 하나({ name, kind, value })를 "이름:값" 으로. 값이 비었거나 맞지 않으면 빈 글. */
+  function stateNbt(state) {
+    const kind = Array.isArray(state.kind) ? state.kind[0] : state.kind;
+    const raw = String(state.value === undefined ? '' : state.value).trim();
+    const name = /^[A-Za-z0-9_.+-]+$/.test(state.name) ? state.name : JSON.stringify(state.name);
+    if (kind === 'b') return name + ':' + (raw === 'false' ? '0b' : '1b');
+    if (raw === '') return '';
+    if (kind === 'S' || kind === 'e') return name + ':' + JSON.stringify(raw);
+    if (kind === 'E') return isNaN(Number(raw)) ? '' : name + ':' + Number(raw) + NBT_SUFFIX[state.kind[1]];
+    if (kind in NBT_SUFFIX) return isNaN(Number(raw)) ? '' : name + ':' + Number(raw) + NBT_SUFFIX[kind];
+    return name + ':' + raw; // 그 밖의 것은 적은 그대로
+  }
+
+  const NBT_HINT = '"{이름:값}" 꼴로 적습니다. 여러 개는 쉼표로: {powered:1b,Silent:1b}. 위에서 고른 상태와 함께 걸립니다.';
+  const nbtOf = (f) => {
+    const picked = (Array.isArray(f.states) ? f.states : []).map(stateNbt).filter(Boolean);
+    const v = joinNbt(picked.length ? '{' + picked.join(',') + '}' : '', KINDS.nbt.to(f.nbt));
+    return v ? { nbt: v } : undefined;
+  };
+  X('e_nbt', X_TARGET, 'entity', '대상의 세부 상태 (NBT)', [
+    F('nbt', 'NBT 직접 적기 (선택)', 'nbt', { placeholder: '{VillagerData:{profession:"minecraft:farmer"}}', hint: NBT_HINT, wide: true }),
+  ], nbtOf);
+  X('p_nbt', X_PLAYER, 'player', '플레이어의 세부 상태 (NBT)', [
+    F('nbt', 'NBT 직접 적기 (선택)', 'nbt', { placeholder: '{abilities:{flying:1b}}', hint: NBT_HINT, wide: true }),
+  ], nbtOf);
+  EXTRAS.e_nbt.states = true; // 화면에서 상태 고르기를 함께 보여 준다
+  EXTRAS.p_nbt.states = true;
+
   const X_ITEM = '아이템';
   X('i_enchant', X_ITEM, 'item', '아이템의 마법 부여', [
     F('enchant', '마법 부여', 'id', { placeholder: 'silk_touch', list: 'enchantments' }),
@@ -569,6 +638,7 @@
     const out = Object.assign({}, a);
     for (const [k, v] of Object.entries(b)) {
       if (k === 'tags' && Array.isArray(out[k]) && Array.isArray(v)) out[k] = out[k].concat(v); // 피해 종류는 여러 개를 함께 건다
+      else if (k === 'nbt' && typeof out[k] === 'string' && typeof v === 'string') out[k] = joinNbt(out[k], v); // NBT 도 이어 붙인다
       else out[k] = isObj(out[k]) && isObj(v) ? merge(out[k], v) : v;
     }
     return out;
@@ -635,7 +705,7 @@
     return groups;
   }
 
-  const api = { PRESETS, EXTRAS, coveredTriggers, presetGroups, extraGroups, slotsOf, extraPath, applyExtras, merge, id, list, ids, num, min, clean, nonEmpty, trigger };
+  const api = { PRESETS, EXTRAS, coveredTriggers, presetGroups, extraGroups, slotsOf, extraPath, applyExtras, merge, nbtProblem, stateNbt, id, list, ids, num, min, clean, nonEmpty, trigger };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AMPresets = api;
 })(typeof window !== 'undefined' ? window : globalThis);

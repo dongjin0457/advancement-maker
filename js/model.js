@@ -262,6 +262,40 @@
 
   const hasTag = (v) => list(v).some((x) => x.startsWith('#'));
 
+  // ── 세부 상태(NBT) ──
+  const nbtData = typeof module !== 'undefined' && module.exports ? require('./nbt.js') : root.AMNbt;
+
+  /** 추가 조건이 붙는 생명체의 종류들. 정하지 않았으면 빈 목록, 플레이어면 ['player']. */
+  function extraEntityIds(c, ex) {
+    const x = presets.EXTRAS[ex.type];
+    const preset = PRESETS[c.preset];
+    if (!x || !preset) return [];
+    if (x.slot === 'player') return ['player'];
+    const slots = presets.slotsOf(preset).entity || [];
+    const on = slots.some(([path]) => path === ex.on) ? ex.on : (slots[0] || [])[0];
+    const f = preset.fields.find((y) => (y.at || y.key) === on);
+    return f ? list(c.fields[f.key]).filter((v) => !v.startsWith('#')).map((v) => v.replace(/^minecraft:/, '')) : [];
+  }
+
+  /**
+   * 그 생명체들에 쓸 수 있는 상태 [{ name, kind }]. 종류가 여럿이면 어느 하나에라도 있는 것,
+   * 종류를 정하지 않았으면 모든 생명체의 것을 전부. 두 버전을 함께 지원하면 양쪽에 다 있는 것만.
+   */
+  function nbtStates(project, ids) {
+    const per = targets(project).map((v) => {
+      const d = (nbtData || {})[v] || { fields: [], entity: {} };
+      const known = ids.filter((id) => d.entity[id]);
+      const sets = (known.length ? known : Object.keys(d.entity).filter((id) => id !== 'player')).map((id) => d.entity[id]);
+      return Array.from(new Set(sets.flat())).map((i) => d.fields[i]);
+    });
+    const key = (f) => JSON.stringify(f);
+    const seen = new Set(); // 같은 이름이 생명체마다 종류가 다르면 처음 것만
+    return per[0].filter((f) => per.every((l) => l.some((g) => key(g) === key(f))))
+      .filter((f) => !seen.has(f[0]) && seen.add(f[0]))
+      .map(([name, kind]) => ({ name: name, kind: kind }))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  }
+
   /** 꾸밈이 없으면 글 그대로, 있으면 꾸밈을 담은 묶음으로. */
   function styled(textValue, style) {
     const s = style || {};
@@ -515,6 +549,7 @@
         for (const field of x.fields) {
           const v = (ex.fields || {})[field.key];
           if (takesIds(field) && hasTag(v) && !extraFieldTags(c.preset, ex, field)) add('추가 조건 "' + x.label + '" 의 "' + field.label + '" 칸은 #태그를 쓸 수 없습니다.');
+          if (field.type === 'nbt' && presets.nbtProblem(v)) add('추가 조건 "' + x.label + '" 의 NBT: ' + presets.nbtProblem(v));
           if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('추가 조건 "' + x.label + '" 의 "' + field.label + '" 은(는) 숫자여야 합니다.');
         }
       }
@@ -559,7 +594,7 @@
   }
 
   const api = {
-    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, OVERLAY_DIR, targets, tools, rootOf, COLORS, requireMode, requireGroups, fieldTags, extraFieldTags, tagNames, PRESETS, EVENTS, BACKGROUNDS,
+    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, OVERLAY_DIR, targets, tools, rootOf, COLORS, requireMode, requireGroups, fieldTags, extraFieldTags, tagNames, extraEntityIds, nbtStates, PRESETS, EVENTS, BACKGROUNDS,
     newProject, newAdvancement, newCriterion,
     id, list, advancementId, parentId,
     advancementJson, criterionJson, ruleJson, linksJson, packMeta, buildFiles,
