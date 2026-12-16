@@ -25,7 +25,7 @@
     have_item: {
       label: '아이템을 가짐',
       fields: [
-        { key: 'item', label: '아이템', type: 'ids', required: true, placeholder: 'diamond' },
+        { key: 'item', label: '아이템', type: 'ids', required: true, placeholder: 'diamond', list: 'items' },
         { key: 'count', label: '최소 개수', type: 'number', placeholder: '1' },
       ],
       build: (f) => trigger('inventory_changed', {
@@ -34,19 +34,19 @@
     },
     kill_entity: {
       label: '생명체를 처치함',
-      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'zombie' }],
+      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'zombie', list: 'entities' }],
       build: (f) => trigger('player_killed_entity', { entity: entity(f.entity) }),
     },
     killed_by: {
       label: '생명체에게 죽음',
-      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'creeper' }],
+      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'creeper', list: 'entities' }],
       build: (f) => trigger('entity_killed_player', { entity: entity(f.entity) }),
     },
     hurt_entity: {
       label: '한 번에 큰 피해를 줌',
       fields: [
         { key: 'damage', label: '최소 피해량 (체력 반 칸 = 1)', type: 'number', required: true, placeholder: '18' },
-        { key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'zombie' },
+        { key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'zombie', list: 'entities' },
       ],
       build: (f) => trigger('player_hurt_entity', {
         damage: { dealt: min(f.damage) },
@@ -56,9 +56,9 @@
     reach_location: {
       label: '어떤 곳에 도착함',
       fields: [
-        { key: 'dimension', label: '차원', type: 'id', placeholder: 'the_nether' },
-        { key: 'biome', label: '생물 군계', type: 'ids', placeholder: 'cherry_grove' },
-        { key: 'structure', label: '구조물', type: 'ids', placeholder: 'village_plains' },
+        { key: 'dimension', label: '차원', type: 'id', placeholder: 'the_nether', list: 'dimensions' },
+        { key: 'biome', label: '생물 군계', type: 'ids', placeholder: 'cherry_grove', list: 'biomes' },
+        { key: 'structure', label: '구조물', type: 'ids', placeholder: 'village_plains', list: 'structures' },
         { key: 'box', label: '좌표 상자', type: 'box' },
       ],
       build: (f) => trigger('location', {
@@ -74,17 +74,17 @@
     },
     change_dimension: {
       label: '다른 차원으로 넘어감',
-      fields: [{ key: 'to', label: '도착한 차원', type: 'id', required: true, placeholder: 'the_end' }],
+      fields: [{ key: 'to', label: '도착한 차원', type: 'id', required: true, placeholder: 'the_end', list: 'dimensions' }],
       build: (f) => trigger('changed_dimension', { to: id(f.to) }),
     },
     consume: {
       label: '아이템을 먹거나 마심',
-      fields: [{ key: 'item', label: '아이템 (비우면 아무거나)', type: 'ids', placeholder: 'golden_apple' }],
+      fields: [{ key: 'item', label: '아이템 (비우면 아무거나)', type: 'ids', placeholder: 'golden_apple', list: 'items' }],
       build: (f) => trigger('consume_item', { item: item(f.item) }),
     },
     place_block: {
       label: '블록을 설치함',
-      fields: [{ key: 'block', label: '블록', type: 'id', required: true, placeholder: 'beacon' }],
+      fields: [{ key: 'block', label: '블록', type: 'id', required: true, placeholder: 'beacon', list: 'blocks' }],
       build: (f) => trigger('placed_block', {
         location: [{ condition: 'minecraft:block_state_property', block: id(f.block) }],
       }),
@@ -96,28 +96,28 @@
     },
     breed: {
       label: '동물을 교배함',
-      fields: [{ key: 'entity', label: '새끼 종류 (비우면 아무거나)', type: 'ids', placeholder: 'cow' }],
+      fields: [{ key: 'entity', label: '새끼 종류 (비우면 아무거나)', type: 'ids', placeholder: 'cow', list: 'entities' }],
       build: (f) => trigger('bred_animals', { child: entity(f.entity) }),
     },
     tame: {
       label: '동물을 길들임',
-      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'wolf' }],
+      fields: [{ key: 'entity', label: '종류 (비우면 아무거나)', type: 'ids', placeholder: 'wolf', list: 'entities' }],
       build: (f) => trigger('tame_animal', { entity: entity(f.entity) }),
     },
     fish: {
       label: '낚시로 낚음',
-      fields: [{ key: 'item', label: '낚은 아이템 (비우면 아무거나)', type: 'ids', placeholder: 'pufferfish' }],
+      fields: [{ key: 'item', label: '낚은 아이템 (비우면 아무거나)', type: 'ids', placeholder: 'pufferfish', list: 'items' }],
       build: (f) => trigger('fishing_rod_hooked', { item: item(f.item) }),
     },
     trade: {
       label: '주민과 거래함',
-      fields: [{ key: 'item', label: '산 아이템 (비우면 아무거나)', type: 'ids', placeholder: 'emerald' }],
+      fields: [{ key: 'item', label: '산 아이템 (비우면 아무거나)', type: 'ids', placeholder: 'emerald', list: 'items' }],
       build: (f) => trigger('villager_trade', { item: item(f.item) }),
     },
     enchant: {
       label: '마법을 부여함',
       fields: [
-        { key: 'item', label: '아이템 (비우면 아무거나)', type: 'ids', placeholder: 'diamond_sword' },
+        { key: 'item', label: '아이템 (비우면 아무거나)', type: 'ids', placeholder: 'diamond_sword', list: 'items' },
         { key: 'levels', label: '최소 소모 레벨', type: 'number', placeholder: '30' },
       ],
       build: (f) => trigger('enchanted_item', { item: item(f.item), levels: min(f.levels) }),
@@ -144,7 +144,7 @@
             ['custom', '기타 (play_time, jump, deaths 등)'],
           ],
         },
-        { key: 'stat', label: '대상 id', type: 'id', required: true, placeholder: 'zombie' },
+        { key: 'stat', label: '대상 id', type: 'id', required: true, placeholder: 'zombie', list: 'stat' },
         { key: 'value', label: '목표 수치', type: 'number', required: true, placeholder: '100' },
       ],
       build: (f) => trigger('tick', {
@@ -160,19 +160,19 @@
 
   /** 플러그인이 지켜보는 사건들. target 은 "대상" 입력칸의 이름, value 는 값의 뜻. */
   const EVENTS = {
-    kill: { label: '생명체를 처치함', target: '처치할 종류', sameTarget: true },
-    assist: { label: '처치를 도움 (10초 안에 피해를 줌)', target: '처치당한 종류', sameTarget: true },
-    damage_dealt: { label: '피해를 줌', target: '맞는 종류', value: '피해량', sameTarget: true },
-    damage_taken: { label: '피해를 받음', target: '때린 종류', value: '피해량', cause: true },
-    death: { label: '사망함', target: '죽인 종류', cause: true },
+    kill: { label: '생명체를 처치함', target: '처치할 종류', list: 'entities', sameTarget: true },
+    assist: { label: '처치를 도움 (10초 안에 피해를 줌)', target: '처치당한 종류', list: 'entities', sameTarget: true },
+    damage_dealt: { label: '피해를 줌', target: '맞는 종류', list: 'entities', value: '피해량', sameTarget: true },
+    damage_taken: { label: '피해를 받음', target: '때린 종류', list: 'entities', value: '피해량', cause: true },
+    death: { label: '사망함', target: '죽인 종류', list: 'entities', cause: true },
     heal: { label: '체력을 회복함', value: '회복량' },
-    block_break: { label: '블록을 캠', target: '블록' },
-    block_place: { label: '블록을 설치함', target: '블록' },
-    item_pickup: { label: '아이템을 주움', target: '아이템', value: '개수' },
-    item_craft: { label: '아이템을 만듦', target: '아이템', value: '개수' },
-    item_consume: { label: '아이템을 먹거나 마심', target: '아이템' },
-    item_give: { label: '다른 플레이어에게 아이템을 건넴', target: '아이템', value: '개수', sameTarget: true },
-    move: { label: '이동함', target: '이동 방식 (walk, sprint, sneak, swim, fly, glide)', value: '거리(블록)' },
+    block_break: { label: '블록을 캠', target: '블록', list: 'blocks' },
+    block_place: { label: '블록을 설치함', target: '블록', list: 'blocks' },
+    item_pickup: { label: '아이템을 주움', target: '아이템', list: 'items', value: '개수' },
+    item_craft: { label: '아이템을 만듦', target: '아이템', list: 'items', value: '개수' },
+    item_consume: { label: '아이템을 먹거나 마심', target: '아이템', list: 'items' },
+    item_give: { label: '다른 플레이어에게 아이템을 건넴', target: '아이템', list: 'items', value: '개수', sameTarget: true },
+    move: { label: '이동함', target: '이동 방식', list: 'moves', value: '거리(블록)' },
     join: { label: '접속함 (출석)', perDay: true },
     playtime: { label: '접속해 있음 (1분마다)' },
     chat: { label: '채팅을 입력함', text: '들어 있어야 할 글자' },

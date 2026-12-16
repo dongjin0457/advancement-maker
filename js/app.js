@@ -37,16 +37,112 @@
   /** 글 입력칸. 입력할 때마다 obj[key] 에 넣는다. */
   function text(obj, key, opts) {
     opts = opts || {};
-    return h('input', {
+    const input = h('input', {
       type: 'text',
       inputmode: opts.number ? 'decimal' : undefined,
       value: obj[key] === undefined ? '' : obj[key],
       placeholder: opts.placeholder,
-      list: opts.list,
       spellcheck: 'false',
       autocomplete: 'off',
+      autocapitalize: 'off',
       oninput: (e) => { obj[key] = e.target.value; touch(); },
     });
+    return opts.list ? withSuggestions(input, opts.list, !!opts.multi) : input;
+  }
+
+  // ── 추천 목록 ────────────────────────────────────────────
+
+  /** ids.js 에 없는 짧은 목록들. */
+  const SMALL_LISTS = {
+    moves: ['walk', 'sprint', 'sneak', 'swim', 'fly', 'glide'],
+    dimensions: ['overworld', 'the_nether', 'the_end'],
+    gamemodes: ['survival', 'adventure', 'creative', 'spectator'],
+  };
+  const MAX_SUGGESTIONS = 80;
+
+  /** list 는 목록 이름이거나, 그때그때 목록 이름을 돌려주는 함수. */
+  function suggestionList(list) {
+    const name = typeof list === 'function' ? list() : list;
+    return (window.AMIds && window.AMIds[name]) || SMALL_LISTS[name] || [];
+  }
+
+  /**
+   * 입력칸 아래에 추천 목록을 띄운다.
+   * 누르면(포커스) 전체를, 글자를 치면 그 글자가 든 것만 보여 준다.
+   * multi 면 쉼표로 나눈 마지막 토막만 보고, 고르면 그 토막만 바꾼다.
+   */
+  function withSuggestions(input, list, multi) {
+    const box = h('ul', { class: 'suggest', hidden: true });
+    const wrap = h('div', { class: 'suggest-wrap' }, input, box);
+    let active = -1;
+
+    const lastPart = () => (multi ? input.value.split(',').pop() : input.value);
+    const query = () => lastPart().trim().toLowerCase().replace(/^#/, '').replace(/^minecraft:/, '');
+
+    function close() {
+      box.hidden = true;
+      active = -1;
+    }
+
+    function choose(value) {
+      if (multi) {
+        const parts = input.value.split(',');
+        parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + value;
+        input.value = parts.join(',');
+      } else {
+        input.value = value;
+      }
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      close();
+    }
+
+    function open(showAll) {
+      const all = suggestionList(list);
+      const q = showAll ? '' : query();
+      const starts = all.filter((v) => v.startsWith(q));
+      const contains = q ? all.filter((v) => !v.startsWith(q) && v.includes(q)) : [];
+      const found = starts.concat(contains);
+      if (found.length === 0) return close();
+      const items = found.slice(0, MAX_SUGGESTIONS).map((v) => h('li', {
+        role: 'option',
+        onmousedown: (e) => e.preventDefault(), // 입력칸의 포커스를 뺏지 않는다
+        onclick: () => choose(v),
+      }, v));
+      if (found.length > MAX_SUGGESTIONS) {
+        items.push(h('li', { class: 'more' }, '외 ' + (found.length - MAX_SUGGESTIONS) + '개 — 글자를 입력하면 좁혀집니다'));
+      }
+      box.replaceChildren(...items);
+      box.hidden = false;
+      box.scrollTop = 0;
+      active = -1;
+    }
+
+    function move(step) {
+      const options = box.querySelectorAll('li[role="option"]');
+      if (options.length === 0) return;
+      if (active >= 0 && options[active]) options[active].classList.remove('active');
+      active = (active + step + options.length) % options.length;
+      options[active].classList.add('active');
+      options[active].scrollIntoView({ block: 'nearest' });
+    }
+
+    input.addEventListener('focus', () => open(true));
+    input.addEventListener('click', () => { if (box.hidden) open(true); });
+    input.addEventListener('input', () => open(false));
+    input.addEventListener('blur', close);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') return close();
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (box.hidden) open(false);
+        return move(e.key === 'ArrowDown' ? 1 : -1);
+      }
+      if (e.key === 'Enter' && !box.hidden && active >= 0) {
+        e.preventDefault();
+        choose(box.querySelectorAll('li[role="option"]')[active].textContent);
+      }
+    });
+    return wrap;
   }
 
   function select(obj, key, options, opts) {
@@ -206,7 +302,7 @@
         field('id', text(adv, 'path', { placeholder: 'combat/first_blood' }),
           { hint: project.namespace + ':' + adv.path + ' — 영어 소문자·숫자·밑줄, / 로 폴더 구분' }),
         field('설명', text(adv, 'description'), { wide: true }),
-        field('아이콘 아이템', text(adv, 'icon', { placeholder: 'diamond_sword', list: 'dl-items' })),
+        field('아이콘 아이템', text(adv, 'icon', { placeholder: 'diamond_sword', list: 'items' })),
         field('틀 모양', select(adv, 'frame', [['task', '일반 (네모)'], ['goal', '목표 (둥근)'], ['challenge', '도전 (뾰족, 달성 시 효과음)']])),
         field('부모 도전과제', select(adv, 'parent', parentOptions, { rerender: true })),
         adv.parent === '@custom'
@@ -286,8 +382,17 @@
         ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map((k) => text(b, k, { placeholder: k, number: true }))), { wide: true });
     }
     const hint = f.type === 'ids' ? '여러 개는 쉼표로 구분. 태그는 # 을 붙입니다.' : undefined;
-    const list = /entity/.test(f.key) ? 'dl-entities' : /item|block/.test(f.key) ? 'dl-items' : undefined;
-    return field(label, text(c.fields, f.key, { placeholder: f.placeholder, number: f.type === 'number', list: list }), { hint: hint });
+    // 통계의 대상은 통계 종류에 따라 추천 목록이 달라진다.
+    const list = f.list === 'stat' ? () => statList(c.fields.statType) : f.list;
+    return field(label, text(c.fields, f.key, {
+      placeholder: f.placeholder, number: f.type === 'number', list: list, multi: f.type === 'ids',
+    }), { hint: hint });
+  }
+
+  function statList(statType) {
+    if (statType === 'killed' || statType === 'killed_by') return 'entities';
+    if (statType === 'mined') return 'blocks';
+    return statType === 'custom' ? '' : 'items';
   }
 
   function rawBody(c) {
@@ -310,21 +415,22 @@
       meta.target
         ? field(meta.target + (meta.targetRequired ? ' *' : ''), text(f, 'target', {
           placeholder: c.event === 'signal' ? 'ability:skill_used' : '비우면 아무거나',
-          list: /종류/.test(meta.target) ? 'dl-entities' : /아이템|블록/.test(meta.target) ? 'dl-items' : undefined,
+          list: meta.list,
+          multi: true,
         }), { hint: '여러 개는 쉼표로 구분' })
         : null,
       meta.text ? field(meta.text, text(f, 'text', { placeholder: '비우면 아무 글이나' })) : null,
-      meta.cause ? field('피해 원인', text(f, 'cause', { placeholder: 'fall, lava, fire …' }), { hint: '비우면 아무 원인이나' }) : null,
+      meta.cause ? field('피해 원인', text(f, 'cause', { placeholder: 'fall, lava, fire …', list: 'causes', multi: true }), { hint: '비우면 아무 원인이나' }) : null,
       meta.value ? field('한 번의 최소 ' + meta.value, text(f, 'minValue', { placeholder: '비우면 제한 없음', number: true })) : null);
 
     const filterMore = h('details', { open: hasExtraFilters(f) },
       h('summary', null, '장소·시간·도구로 더 걸러내기'),
       h('div', { class: 'grid' },
-        field('손에 든 아이템', text(f, 'tool', { placeholder: 'diamond_sword', list: 'dl-items' })),
+        field('손에 든 아이템', text(f, 'tool', { placeholder: 'diamond_sword', list: 'items', multi: true })),
         field('월드', text(f, 'world', { placeholder: 'world, world_nether' }), { hint: '서버의 월드 폴더 이름' }),
         field('시간', select(f, 'time', [['', '상관없음'], ['day', '낮에만'], ['night', '밤에만']])),
         field('날씨', select(f, 'weather', [['', '상관없음'], ['clear', '맑을 때'], ['rain', '비 올 때'], ['thunder', '천둥 칠 때']])),
-        field('게임 모드', text(f, 'gamemode', { placeholder: 'survival, adventure' })),
+        field('게임 모드', text(f, 'gamemode', { placeholder: 'survival, adventure', list: 'gamemodes', multi: true })),
         field('최소 동시 접속자', text(f, 'onlineMin', { placeholder: '비우면 제한 없음', number: true }))),
       h('div', { style: 'margin-top:12px' }, check(f, 'useRegion', '정해진 구역 안에서만', { rerender: true })),
       f.useRegion
@@ -531,20 +637,6 @@
     }).catch((e) => notice('작업 파일을 불러오지 못했습니다.', [e.message]));
   }
 
-  function fillDatalists() {
-    const items = ['diamond', 'emerald', 'iron_ingot', 'gold_ingot', 'netherite_ingot', 'diamond_sword', 'diamond_pickaxe',
-      'bow', 'crossbow', 'trident', 'shield', 'elytra', 'totem_of_undying', 'golden_apple', 'enchanted_golden_apple',
-      'bread', 'cooked_beef', 'ender_pearl', 'ender_eye', 'blaze_rod', 'nether_star', 'dragon_egg', 'beacon',
-      'crafting_table', 'furnace', 'chest', 'obsidian', 'tnt', 'book', 'writable_book', 'map', 'compass', 'clock',
-      'oak_log', 'stone', 'cobblestone', 'grass_block', 'wheat', 'fishing_rod', 'saddle', 'name_tag'];
-    const entities = ['zombie', 'husk', 'drowned', 'skeleton', 'stray', 'creeper', 'spider', 'cave_spider', 'enderman',
-      'witch', 'slime', 'phantom', 'pillager', 'vindicator', 'evoker', 'ravager', 'blaze', 'ghast', 'wither_skeleton',
-      'piglin', 'piglin_brute', 'hoglin', 'magma_cube', 'guardian', 'elder_guardian', 'shulker', 'warden',
-      'wither', 'ender_dragon', 'player', 'villager', 'iron_golem', 'cow', 'pig', 'sheep', 'chicken', 'wolf', 'cat', 'horse'];
-    $('dl-items').replaceChildren(...items.map((v) => h('option', { value: v })));
-    $('dl-entities').replaceChildren(...entities.map((v) => h('option', { value: v })));
-  }
-
   // ── 시작 ─────────────────────────────────────────────────
 
   $('btn-add').addEventListener('click', addAdvancement);
@@ -569,7 +661,6 @@
     navigator.serviceWorker.register('sw.js').catch(() => { /* 못 써도 생성기는 그대로 동작한다 */ });
   }
 
-  fillDatalists();
   renderPack();
   renderList();
   renderEditor();
