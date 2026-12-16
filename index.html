@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>도전과제 생성기</title>
+  <meta name="theme-color" content="#2f7d3b">
+  <meta name="description" content="마인크래프트 도전과제 데이터팩을 만드는 도구">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="도전과제">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>도전과제 생성기</h1>
+      <span class="version">마인크래프트 1.21.11 · 26.2 데이터팩</span>
+    </div>
+    <div class="actions">
+      <button id="btn-new" type="button" class="ghost">새로 만들기</button>
+      <button id="btn-open" type="button" class="ghost">작업 불러오기</button>
+      <button id="btn-save" type="button" class="ghost">작업 저장</button>
+      <button id="btn-download" type="button" class="primary">데이터팩 내려받기</button>
+      <input id="file-open" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <main class="layout">
+    <aside class="side">
+      <section class="card">
+        <h2>팩 설정</h2>
+        <div id="pack-form"></div>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>도전과제</h2>
+          <button id="btn-add" type="button" class="small">+ 추가</button>
+        </div>
+        <ul id="adv-list" class="adv-list"></ul>
+      </section>
+    </aside>
+
+    <section class="main">
+      <div id="editor"></div>
+    </section>
+  </main>
+
+  <datalist id="dl-items"></datalist>
+  <datalist id="dl-entities"></datalist>
+
+  <script src="js/model.js"></script>
+  <script src="js/zip.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
