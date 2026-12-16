@@ -370,6 +370,7 @@
         const fresh = AM.newCriterion(c.kind || 'vanilla', []);
         const out = Object.assign({}, fresh, c);
         out.fields = Object.assign({}, c.fields);
+        out.extras = (c.extras || []).map((x) => ({ type: x.type, on: x.on || '', fields: Object.assign({}, x.fields) }));
         out.filters = Object.assign({}, fresh.filters, c.filters);
         out.filters.region = Object.assign({}, fresh.filters.region, (c.filters || {}).region);
         out.counting = Object.assign({}, fresh.counting, c.counting);
@@ -543,6 +544,7 @@
       preset.fields.length
         ? h('div', { class: 'grid', style: 'margin-top:12px' }, preset.fields.map((f) => presetField(c, f)))
         : null,
+      extrasBlock(c),
       h('details', { open: !!String(c.extra || '').trim() },
         h('summary', null, '추가 조건 직접 적기 (json, 고급)'),
         field('conditions 에 덧붙일 내용', h('textarea', {
@@ -553,6 +555,44 @@
           oninput: (e) => { c.extra = e.target.value; touch(); },
         }), { hint: '위 입력칸으로 적을 수 없는 세부 조건을 넣습니다. 같은 이름의 항목은 합쳐집니다.' })),
     ];
+  }
+
+  /** 추가 조건: 종류를 고르면 칸이 생기고, 채우면 조건 json 의 알맞은 자리에 들어간다. */
+  function extrasBlock(c) {
+    const groups = AM.extraGroups(c.preset);
+    if (!c.extras) c.extras = [];
+    if (groups.length === 0 && c.extras.length === 0) return null;
+    const slots = AM.slotsOf(AM.PRESETS[c.preset]);
+
+    const boxes = c.extras.map((ex) => {
+      const x = AM.EXTRAS[ex.type];
+      if (!x) return null;
+      const remove = h('button', {
+        type: 'button', class: 'small danger',
+        onclick: () => { c.extras = c.extras.filter((y) => y !== ex); rerender(); },
+      }, '빼기');
+      const usable = !!AM.extraPath(slots, x, ex.on);
+      // 붙일 대상이 여럿이면(예: 교배의 새끼·부모·짝) 어느 것에 붙일지 고른다.
+      const targets = (x.slot === 'entity' || x.slot === 'item') ? (slots[x.slot] || []) : [];
+      if (targets.length > 1 && !targets.some(([path]) => path === ex.on)) ex.on = targets[0][0];
+      return h('div', { class: 'extra' + (usable ? '' : ' unused') },
+        h('div', { class: 'extra-head' }, h('strong', null, x.label), remove),
+        usable ? null : h('p', { class: 'hint' }, '지금 고른 "무엇을 하면"에는 붙일 수 없어 무시됩니다.'),
+        h('div', { class: 'grid' },
+          targets.length > 1 ? field('어느 것에', select(ex, 'on', targets)) : null,
+          x.fields.map((f) => presetField(ex, f))));
+    });
+
+    const adder = groups.length
+      ? h('div', { class: 'extra-add' }, dropdown(
+        () => '',
+        (value) => { if (value) c.extras.push({ type: value, on: '', fields: {} }); },
+        [['', '+ 추가 조건 넣기']].concat(groups), { rerender: true }))
+      : null;
+
+    return h('div', { class: 'extras' },
+      h('div', { class: 'extras-title' }, '추가 조건 (선택)'),
+      boxes, adder);
   }
 
   function presetField(c, f) {

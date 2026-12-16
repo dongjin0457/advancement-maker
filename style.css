@@ -105,7 +105,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   margin: 0 auto;
   align-items: start;
 }
-.side { display: grid; gap: 16px; position: sticky; top: 76px; }
+.side { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 16px; position: sticky; top: 76px; }
 
 .card {
   background: var(--panel);
@@ -261,6 +261,13 @@ pre {
 
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .empty-state { text-align: center; color: var(--muted); padding: 48px 16px; }
+
+.extras { margin-top: 14px; display: grid; gap: 10px; }
+.extras-title { font-size: 13px; font-weight: 600; color: var(--muted); }
+.extra { border: 1px dashed var(--border, #c9c9c9); border-radius: 8px; padding: 10px 12px; }
+.extra.unused { opacity: 0.6; }
+.extra-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.extra-add { max-width: 280px; }
 
 .credit { max-width: 1280px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12px; }
 .credit a { color: inherit; }

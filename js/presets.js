@@ -356,6 +356,242 @@
   P('tick', G_ETC, 'tick', '즉시 (접속하면 바로 달성)', []);
   P('impossible', G_ETC, 'impossible', '스스로는 달성되지 않음 (명령어·함수로만 부여)', []);
 
+  // ── 추가 조건 ────────────────────────────────────────────
+  // 조건에 덧붙이는 세부 조건. 화면에서 골라 칸을 채우면 조건 json 의 알맞은 자리에 들어간다.
+  // slot: 어디에 붙는지 — player(플레이어), world(날씨 등), entity(대상 생명체), item(아이템), damage(피해 종류)
+
+  // 피해 종류를 붙일 수 있는 조건과 그 자리
+  PRESETS.kill_entity.damage = 'killing_blow';
+  PRESETS.killed_by.damage = 'killing_blow';
+  PRESETS.hurt_entity.damage = 'damage.type';
+  PRESETS.entity_hurt_player.damage = 'damage.type';
+
+  const YES_NO = [['', '상관없음'], ['true', '예'], ['false', '아니오']];
+  const yesNo = (v) => (v === 'true' ? true : v === 'false' ? false : undefined);
+  const SLOTS = [
+    ['mainhand', '주로 쓰는 손'], ['offhand', '반대 손'],
+    ['head', '머리'], ['chest', '가슴'], ['legs', '다리'], ['feet', '발'],
+  ];
+
+  function range(lo, hi) {
+    return nonEmpty({ min: num(lo), max: num(hi) });
+  }
+
+  /** 아이템 조건: 아이템 종류와 마법 부여. */
+  function itemWith(itemRaw, enchantRaw, levelRaw) {
+    const enchant = id(enchantRaw);
+    return nonEmpty({
+      items: ids(itemRaw),
+      predicates: enchant
+        ? { 'minecraft:enchantments': [clean({ enchantments: enchant, levels: min(levelRaw) })] }
+        : undefined,
+    });
+  }
+
+  function locationOf(f) {
+    return nonEmpty({
+      position: box(f.box),
+      dimension: f.dimension ? id(f.dimension) : undefined,
+      biomes: ids(f.biome),
+      structures: ids(f.structure),
+    });
+  }
+
+  function flagsOf(f, names) {
+    const out = {};
+    for (const n of names) out['is_' + n] = yesNo(f[n]);
+    return nonEmpty(out);
+  }
+
+  function equipmentOf(f) {
+    const it = itemWith(f.item, f.enchant, f.level);
+    if (!it) return undefined;
+    const out = {};
+    out[f.slot || 'mainhand'] = it;
+    return { equipment: out };
+  }
+
+  const EQUIP_FIELDS = [
+    F('slot', '어디에', 'select', { options: SLOTS }),
+    F('item', '아이템' + ANY, 'item', { placeholder: 'diamond_sword' }),
+    F('enchant', '마법 부여' + ANY, 'id', { placeholder: 'sharpness', list: 'enchantments' }),
+    F('level', '마법 부여 최소 레벨', 'min', { placeholder: '1' }),
+  ];
+
+  const EXTRAS = {};
+  function X(key, group, slot, label, fields, build) {
+    EXTRAS[key] = { group: group, slot: slot, label: label, fields: fields, build: build };
+  }
+
+  const X_PLAYER = '플레이어';
+  X('p_location', X_PLAYER, 'player', '플레이어가 있는 곳', [
+    F('dimension', '차원', 'id', { placeholder: 'the_nether', list: 'dimensions' }),
+    F('biome', '생물 군계', 'item', { placeholder: 'cherry_grove', list: 'biomes' }),
+    F('structure', '구조물', 'item', { placeholder: 'village_plains', list: 'structures' }),
+    F('box', '좌표 상자', 'box'),
+  ], (f) => nonEmpty({ location: locationOf(f) }));
+  X('p_state', X_PLAYER, 'player', '플레이어의 상태', [
+    F('sneaking', '웅크리는 중', 'select', { options: YES_NO }),
+    F('sprinting', '달리는 중', 'select', { options: YES_NO }),
+    F('swimming', '헤엄치는 중', 'select', { options: YES_NO }),
+    F('flying', '나는 중 (겉날개·크리에이티브)', 'select', { options: YES_NO }),
+    F('on_ground', '땅에 서 있음', 'select', { options: YES_NO }),
+    F('on_fire', '몸에 불이 붙음', 'select', { options: YES_NO }),
+  ], (f) => nonEmpty({ flags: flagsOf(f, ['sneaking', 'sprinting', 'swimming', 'flying', 'on_ground', 'on_fire']) }));
+  X('p_equipment', X_PLAYER, 'player', '플레이어가 들거나 입은 것', EQUIP_FIELDS, equipmentOf);
+  X('p_effects', X_PLAYER, 'player', '플레이어에게 걸린 효과', [
+    F('effects', '효과', 'effects', { placeholder: 'invisibility' }),
+  ], (f) => nonEmpty({ effects: KINDS.effects.to(f.effects) }));
+  X('p_mode', X_PLAYER, 'player', '게임 모드·레벨', [
+    F('gamemode', '게임 모드', 'select', {
+      options: [['', '상관없음'], ['survival', '서바이벌'], ['adventure', '모험'], ['creative', '크리에이티브'], ['spectator', '관전']],
+    }),
+    F('level', '최소 경험 레벨', 'min', { placeholder: '30' }),
+  ], (f) => {
+    const inner = nonEmpty({ gamemode: f.gamemode ? [f.gamemode] : undefined, level: min(f.level) });
+    return inner ? { type_specific: Object.assign({ type: 'minecraft:player' }, inner) } : undefined;
+  });
+  X('p_vehicle', X_PLAYER, 'player', '플레이어가 타고 있는 것', [
+    F('entity', '탈것 종류', 'entity', { placeholder: 'pig' }),
+  ], (f) => nonEmpty({ vehicle: entity(f.entity) }));
+  X('p_stepping', X_PLAYER, 'player', '플레이어가 밟고 있는 블록', [
+    F('block', '블록', 'item', { placeholder: 'magma_block', list: 'blocks' }),
+  ], (f) => { const b = ids(f.block); return b ? { stepping_on: { block: { blocks: b } } } : undefined; });
+  X('w_weather', X_PLAYER, 'world', '날씨', [
+    F('weather', '날씨', 'select', { options: [['clear', '맑음'], ['rain', '비 (천둥 포함)'], ['thunder', '천둥']] }),
+  ], (f) => {
+    const w = f.weather || 'clear';
+    if (w === 'thunder') return { condition: 'minecraft:weather_check', thundering: true };
+    return { condition: 'minecraft:weather_check', raining: w === 'rain' };
+  });
+
+  const X_TARGET = '대상 생명체';
+  X('e_state', X_TARGET, 'entity', '대상의 상태', [
+    F('baby', '새끼임', 'select', { options: YES_NO }),
+    F('on_fire', '몸에 불이 붙음', 'select', { options: YES_NO }),
+    F('on_ground', '땅에 서 있음', 'select', { options: YES_NO }),
+  ], (f) => nonEmpty({ flags: flagsOf(f, ['baby', 'on_fire', 'on_ground']) }));
+  X('e_equipment', X_TARGET, 'entity', '대상이 들거나 입은 것', EQUIP_FIELDS, equipmentOf);
+  X('e_effects', X_TARGET, 'entity', '대상에게 걸린 효과', [
+    F('effects', '효과', 'effects', { placeholder: 'weakness' }),
+  ], (f) => nonEmpty({ effects: KINDS.effects.to(f.effects) }));
+  X('e_distance', X_TARGET, 'entity', '대상까지의 거리', [
+    F('min', '최소 거리 (블록)', 'int', { placeholder: '50' }),
+    F('max', '최대 거리 (블록)', 'int', { placeholder: '' }),
+  ], (f) => { const r = range(f.min, f.max); return r ? { distance: { absolute: r } } : undefined; });
+  X('e_location', X_TARGET, 'entity', '대상이 있는 곳', [
+    F('dimension', '차원', 'id', { placeholder: 'the_nether', list: 'dimensions' }),
+    F('biome', '생물 군계', 'item', { placeholder: 'desert', list: 'biomes' }),
+    F('structure', '구조물', 'item', { placeholder: 'fortress', list: 'structures' }),
+    F('box', '좌표 상자', 'box'),
+  ], (f) => nonEmpty({ location: locationOf(f) }));
+
+  const X_ITEM = '아이템';
+  X('i_enchant', X_ITEM, 'item', '아이템의 마법 부여', [
+    F('enchant', '마법 부여', 'id', { placeholder: 'silk_touch', list: 'enchantments' }),
+    F('level', '최소 레벨', 'min', { placeholder: '1' }),
+  ], (f) => itemWith('', f.enchant, f.level));
+  X('i_count', X_ITEM, 'item', '아이템의 개수', [
+    F('min', '최소 개수', 'int', { placeholder: '16' }),
+    F('max', '최대 개수', 'int', { placeholder: '' }),
+  ], (f) => nonEmpty({ count: range(f.min, f.max) }));
+
+  X('d_type', '피해', 'damage', '피해 종류', [
+    F('type', '종류', 'select', {
+      options: [
+        ['is_projectile', '발사체 (화살·삼지창 등)'], ['is_explosion', '폭발'], ['is_fire', '불·용암'],
+        ['is_fall', '낙하'], ['is_lightning', '번개'], ['is_drowning', '익사'], ['is_freezing', '동결'],
+      ],
+    }),
+    F('expected', '맞아야 하나', 'select', { options: [['true', '이 종류여야 함'], ['false', '이 종류가 아니어야 함']] }),
+  ], (f) => ({ tags: [{ id: 'minecraft:' + (f.type || 'is_projectile'), expected: f.expected !== 'false' }] }));
+
+  /** 이 조건에서 추가 조건을 붙일 수 있는 자리들. */
+  function slotsOf(preset) {
+    if (!preset || preset.trigger === 'impossible') return { player: false, entity: [], item: [] };
+    const strip = (label) => label.replace(ANY, '');
+    const of = (kind) => preset.fields.filter((f) => f.kind === kind).map((f) => [f.at || f.key, strip(f.label)]);
+    const item = of('item').filter(([path]) => path !== 'biome' && path !== 'structure');
+    // "아이템을 가짐"은 아이템 조건이 목록 안에 들어 있다.
+    if (preset.trigger === 'inventory_changed') item.splice(0, item.length, ['items.0', '아이템']);
+    return { player: true, entity: of('entity'), item: item, damage: preset.damage };
+  }
+
+  /** 이 조건에 넣을 수 있는 추가 조건. 화면의 선택 상자용: [{ group, options: [[key, label]] }] */
+  function extraGroups(presetKey) {
+    const slots = slotsOf(PRESETS[presetKey]);
+    const groups = [];
+    for (const [key, x] of Object.entries(EXTRAS)) {
+      if (!extraPath(slots, x, null)) continue;
+      let g = groups.find((y) => y.group === x.group);
+      if (!g) groups.push(g = { group: x.group, options: [] });
+      g.options.push([key, x.label]);
+    }
+    return groups;
+  }
+
+  /** 추가 조건이 붙을 자리. 붙일 수 없으면 빈 글. */
+  function extraPath(slots, x, on) {
+    if (x.slot === 'player' || x.slot === 'world') return slots.player ? 'player' : '';
+    if (x.slot === 'damage') return slots.damage || '';
+    const list = slots[x.slot] || [];
+    if (list.length === 0) return '';
+    return (list.find(([path]) => path === on) || list[0])[0];
+  }
+
+  /** b 의 내용을 a 에 겹쳐 넣는다. 양쪽 다 묶음(객체)이면 안쪽까지 합친다. */
+  function merge(a, b) {
+    const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const out = Object.assign({}, a);
+    for (const [k, v] of Object.entries(b)) out[k] = isObj(out[k]) && isObj(v) ? merge(out[k], v) : v;
+    return out;
+  }
+
+  /** 'items.0' 같은 경로의 자리에 값을 합쳐 넣는다. 숫자는 목록의 순서다. */
+  function mergeAt(target, path, value) {
+    const keys = path.split('.');
+    let cur = target;
+    for (let i = 0; i < keys.length - 1; i++) {
+      if (typeof cur[keys[i]] !== 'object' || cur[keys[i]] === null) cur[keys[i]] = /^\d+$/.test(keys[i + 1]) ? [] : {};
+      cur = cur[keys[i]];
+    }
+    const last = keys[keys.length - 1];
+    const old = cur[last];
+    cur[last] = old && typeof old === 'object' && !Array.isArray(old) ? merge(old, value) : value;
+  }
+
+  /** 조건 json(out)에 추가 조건들을 붙인다. extras: [{ type, on, fields }] */
+  function applyExtras(presetKey, out, extras) {
+    const slots = slotsOf(PRESETS[presetKey]);
+    const cond = out.conditions || {};
+    let player = {};
+    const world = [];
+    for (const ex of extras || []) {
+      const x = EXTRAS[ex.type];
+      if (!x) continue;
+      const path = extraPath(slots, x, ex.on);
+      if (!path) continue;
+      const value = x.build(ex.fields || {});
+      if (value === undefined) continue;
+      if (x.slot === 'player') player = merge(player, value);
+      else if (x.slot === 'world') world.push(value);
+      else mergeAt(cond, path, value);
+    }
+    const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    if (Object.keys(player).length || world.length) {
+      const whole = merge(isObj(cond.player) ? cond.player : {}, player);
+      // 날씨는 생명체 조건 안에 못 넣어서, 조건 목록 형태로 바꿔 함께 적는다.
+      if (world.length === 0) cond.player = whole;
+      else {
+        cond.player = Object.keys(whole).length
+          ? [{ condition: 'minecraft:entity_properties', entity: 'this', predicate: whole }].concat(world)
+          : world;
+      }
+    }
+    if (Object.keys(cond).length) out.conditions = cond;
+    return out;
+  }
+
   /** 이 파일이 담고 있는 바닐라 트리거 이름들. */
   function coveredTriggers() {
     return Array.from(new Set(Object.values(PRESETS).map((p) => p.trigger))).sort();
@@ -372,7 +608,7 @@
     return groups;
   }
 
-  const api = { PRESETS, coveredTriggers, presetGroups, id, list, ids, num, min, clean, nonEmpty, trigger };
+  const api = { PRESETS, EXTRAS, coveredTriggers, presetGroups, extraGroups, slotsOf, extraPath, applyExtras, merge, id, list, ids, num, min, clean, nonEmpty, trigger };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AMPresets = api;
 })(typeof window !== 'undefined' ? window : globalThis);

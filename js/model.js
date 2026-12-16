@@ -111,6 +111,7 @@
         sameTarget: false, perDay: 'none', scope: 'player',
       },
       showProgress: true,
+      extras: [],
       extra: '',
       raw: '{\n  "trigger": "minecraft:impossible"\n}',
     };
@@ -137,6 +138,8 @@
     if (c.kind === 'raw') return JSON.parse(c.raw);
     const preset = PRESETS[c.preset];
     const out = preset.build(c.fields || {});
+    // 화면에서 고른 추가 조건을 알맞은 자리에 붙인다.
+    presets.applyExtras(c.preset, out, c.extras);
     // 입력칸으로 못 적는 세부 조건은 json 으로 받아 덧붙인다.
     const extra = String(c.extra || '').trim();
     if (extra) out.conditions = merge(out.conditions || {}, JSON.parse(extra));
@@ -323,6 +326,14 @@
         if (field.required && (v === undefined || String(v).trim() === '')) add('"' + field.label + '" 을(를) 채워 주세요.');
         if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('"' + field.label + '" 은(는) 숫자여야 합니다.');
       }
+      for (const ex of c.extras || []) {
+        const x = presets.EXTRAS[ex.type];
+        if (!x) continue;
+        for (const field of x.fields) {
+          const v = (ex.fields || {})[field.key];
+          if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('추가 조건 "' + x.label + '" 의 "' + field.label + '" 은(는) 숫자여야 합니다.');
+        }
+      }
       if (String(c.extra || '').trim()) {
         try {
           const o = JSON.parse(c.extra);
@@ -368,7 +379,7 @@
     newProject, newAdvancement, newCriterion,
     id, list, advancementId, parentId,
     advancementJson, criterionJson, ruleJson, linksJson, packMeta, buildFiles,
-    validate, needsPlugin, presetGroups: presets.presetGroups, coveredTriggers: presets.coveredTriggers,
+    validate, needsPlugin, presetGroups: presets.presetGroups, EXTRAS: presets.EXTRAS, extraGroups: presets.extraGroups, slotsOf: presets.slotsOf, extraPath: presets.extraPath, coveredTriggers: presets.coveredTriggers,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
