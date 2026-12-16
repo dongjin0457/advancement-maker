@@ -649,10 +649,13 @@
             [['all', '모두 채워야 달성'], ['any', '하나만 채워도 달성'], ['custom', '직접 묶기 (예: A 와 B 중 하나, 그리고 C)']], { rerender: true })))
         : null,
       adv.criteria.length > 1 && AM.requireMode(adv) === 'custom' ? requireGroupsBox(adv) : null,
-      adv.criteria.map((c) => criterionBox(adv, c)));
+      adv.criteria.map((c, i) => criterionBox(adv, c, i)));
   }
 
-  function criterionBox(adv, c) {
+  /** 조건 상자의 색 가짓수. 순서대로 돌아가며 쓴다. */
+  const TONES = 6;
+
+  function criterionBox(adv, c, index) {
     const kinds = [
       ['vanilla', '기본 조건 (플러그인 없이 동작)'],
       ['plugin', '플러그인 조건'],
@@ -665,7 +668,8 @@
     else if (c.kind === 'full') body = fullBody(c);
     else body = vanillaBody(c);
 
-    return h('div', { class: 'criterion ' + c.kind },
+    return h('div', { class: 'criterion ' + c.kind + ' tone-' + (index % TONES) },
+      h('div', { class: 'criterion-title' }, h('span', { class: 'tone-chip' }, String(index + 1)), '번째 조건'),
       h('div', { class: 'criterion-head' },
         field('조건 이름', text(c, 'name')),
         field('종류', select(c, 'kind', kinds, { rerender: true })),
