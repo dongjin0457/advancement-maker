@@ -368,6 +368,11 @@
     const project = Object.assign(base, p);
     project.advancements = p.advancements.map((a) => {
       const adv = Object.assign(AM.newAdvancement({ advancements: [] }), a);
+      const blank = { color: '', bold: false, italic: false, underlined: false };
+      adv.titleStyle = Object.assign({}, blank, a.titleStyle);
+      adv.descStyle = Object.assign({}, blank, a.descStyle);
+      adv.iconComponents = a.iconComponents && typeof a.iconComponents === 'object' ? a.iconComponents : {};
+      adv.requireGroups = Array.isArray(a.requireGroups) ? a.requireGroups.map((g) => g.slice()) : [];
       adv.criteria = (a.criteria || []).map((c) => {
         const fresh = AM.newCriterion(c.kind || 'vanilla', []);
         const out = Object.assign({}, fresh, c);
@@ -496,7 +501,79 @@
       h('div', { class: 'checks', style: 'margin-top:14px' },
         check(adv, 'showToast', '달성 알림 띄우기'),
         check(adv, 'announce', '채팅에 알리기'),
-        check(adv, 'hidden', '달성 전까지 숨기기')));
+        check(adv, 'hidden', '달성 전까지 숨기기')),
+      displayDetails(adv));
+  }
+
+  /** 글 꾸밈 한 줄: 색과 굵게·기울임·밑줄. */
+  function styleRow(label, style) {
+    const named = AM.COLORS.some(([v]) => v === style.color);
+    const options = AM.COLORS.concat([['@custom', '직접 (#rrggbb)']]);
+    return h('div', { class: 'style-row' },
+      h('strong', null, label),
+      h('div', { class: 'style-color' }, dropdown(
+        () => (named ? style.color : '@custom'),
+        (v) => { style.color = v === '@custom' ? '#ffaa00' : v; },
+        options, { rerender: true })),
+      named ? null : text(style, 'color', { placeholder: '#ffaa00' }),
+      h('div', { class: 'checks' },
+        check(style, 'bold', '굵게'),
+        check(style, 'italic', '기울임'),
+        check(style, 'underlined', '밑줄')));
+  }
+
+  /** 표시의 세부: 글 꾸밈, 아이콘 개수와 구성 요소, 통계 전송. */
+  function displayDetails(adv) {
+    const s = adv.titleStyle;
+    const d = adv.descStyle;
+    const used = !!(s.color || s.bold || s.italic || s.underlined || d.color || d.bold || d.italic || d.underlined
+      || String(adv.iconCount || '').trim() || Object.keys(adv.iconComponents || {}).length || adv.telemetry);
+    // 아이콘 구성 요소는 게임 규격에서 넣을 수 있는 것을 전부 내놓는다.
+    const format = AM.targets(state.project)[0];
+    const S = T.of(format);
+    const find = (node, value, key) => T.fieldsOf(S, node, value, null).fixed.find((f) => f.key === key);
+    const display = find(AM.rootOf(format, 'advancement'), {}, 'display');
+    const icon = display && find(display.t, {}, 'icon');
+    const components = icon && find(icon.t, {}, 'components');
+    if (!adv.iconComponents) adv.iconComponents = {};
+    return h('details', { class: 'more', open: used },
+      h('summary', null, '표시 세부 설정 (글 색·꾸밈, 아이콘 개수·구성 요소)'),
+      styleRow('제목', s),
+      styleRow('설명', d),
+      h('div', { class: 'grid', style: 'margin-top:12px' },
+        field('아이콘 개수', text(adv, 'iconCount', { placeholder: '1', number: true }), { hint: '아이콘 오른쪽 아래에 보이는 숫자 (1~99)' })),
+      components
+        ? h('div', { style: 'margin-top:12px' },
+          h('div', { class: 'extras-title' }, '아이콘 구성 요소 (마법 부여 광택, 머리 주인, 물약 색 등)'),
+          h('div', { class: 'tree' },
+            editNode(S, components.t, adv.iconComponents, (v) => { adv.iconComponents = v; }, { obj: { components: adv.iconComponents }, key: 'components', parent: null }, 0)))
+        : null,
+      h('div', { class: 'checks', style: 'margin-top:12px' },
+        check(adv, 'telemetry', '달성 기록을 통계 전송에 포함 (보통 끔)')));
+  }
+
+  /** 조건을 직접 묶기: 모든 묶음을 채워야 달성, 묶음 안에서는 하나만 채우면 된다. */
+  function requireGroupsBox(adv) {
+    if (!Array.isArray(adv.requireGroups)) adv.requireGroups = [];
+    if (adv.requireGroups.length === 0) adv.requireGroups.push(adv.criteria.map((c) => c.name));
+    return h('div', { class: 'groups' },
+      h('p', { class: 'hint' }, '모든 묶음을 채워야 달성됩니다. 한 묶음 안에서는 표시한 조건 중 하나만 채우면 됩니다.'),
+      adv.requireGroups.map((group, i) => h('div', { class: 'extra' },
+        h('div', { class: 'extra-head' }, h('strong', null, '묶음 ' + (i + 1)),
+          h('button', {
+            type: 'button', class: 'small danger',
+            onclick: () => { adv.requireGroups.splice(i, 1); rerender(); },
+          }, '묶음 빼기')),
+        h('div', { class: 'checks' }, adv.criteria.map((c) => h('label', { class: 'check' },
+          h('input', {
+            type: 'checkbox',
+            checked: group.includes(c.name),
+            onchange: (e) => {
+              adv.requireGroups[i] = e.target.checked ? group.concat([c.name]) : group.filter((n) => n !== c.name);
+              rerender();
+            },
+          }), c.name))))),
+      h('button', { type: 'button', class: 'small', onclick: () => { adv.requireGroups.push([]); rerender(); } }, '+ 묶음 추가'));
   }
 
   function criteriaCard(adv) {
@@ -509,10 +586,11 @@
       adv.criteria.length > 1
         ? h('div', { style: 'margin-top:12px; max-width:320px' },
           field('조건이 여러 개일 때', dropdown(
-            () => (adv.requireAll ? 'all' : 'any'),
-            (value) => { adv.requireAll = value === 'all'; },
-            [['all', '모두 채워야 달성'], ['any', '하나만 채워도 달성']], {})))
+            () => AM.requireMode(adv),
+            (value) => { adv.requireMode = value; adv.requireAll = value !== 'any'; },
+            [['all', '모두 채워야 달성'], ['any', '하나만 채워도 달성'], ['custom', '직접 묶기 (예: A 와 B 중 하나, 그리고 C)']], { rerender: true })))
         : null,
+      adv.criteria.length > 1 && AM.requireMode(adv) === 'custom' ? requireGroupsBox(adv) : null,
       adv.criteria.map((c) => criterionBox(adv, c)));
   }
 
@@ -1015,7 +1093,9 @@
       h('div', { class: 'grid' },
         field('경험치', text(adv, 'rewardXp', { placeholder: '0', number: true })),
         field('실행할 함수', text(adv, 'rewardFunction', { placeholder: 'mypack:reward/first' }), { hint: '데이터팩 함수 id' }),
-        field('전리품 표', text(adv, 'rewardLoot', { placeholder: 'mypack:reward/first' }), { hint: '여러 개는 쉼표로 구분' })));
+        field('전리품 표', text(adv, 'rewardLoot', { placeholder: 'mypack:reward/first' }), { hint: '여러 개는 쉼표로 구분' }),
+        field('해금할 제작법', text(adv, 'rewardRecipes', { placeholder: 'diamond_pickaxe', list: 'items', multi: true }),
+          { hint: '제작법 id. 여러 개는 쉼표로 구분' })));
   }
 
   function previewCard() {

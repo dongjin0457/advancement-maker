@@ -25,6 +25,12 @@
   const { PRESETS, id, list, num, clean } = presets;
   // 게임의 json 규격으로 검사하고, 버전에 맞는 모양으로 바꾸는 도구.
   const tools = typeof module !== 'undefined' && module.exports ? require('./schema-tools.js') : root.AMSchemaTools;
+  /** 글 색으로 쓸 수 있는 이름들. */
+  const COLORS = [
+    ['', '기본'], ['white', '흰색'], ['yellow', '노랑'], ['gold', '금색'], ['green', '연두'], ['dark_green', '초록'],
+    ['aqua', '하늘'], ['dark_aqua', '청록'], ['blue', '파랑'], ['dark_blue', '남색'], ['light_purple', '분홍'],
+    ['dark_purple', '보라'], ['red', '빨강'], ['dark_red', '진빨강'], ['gray', '회색'], ['dark_gray', '진회색'], ['black', '검정'],
+  ];
   const OLD = '1.21.11';
   const NEW = '26.2';
   /** 두 버전을 함께 지원할 때 26.2 전용 파일을 두는 폴더. */
@@ -101,6 +107,17 @@
       rewardXp: '',
       rewardFunction: '',
       rewardLoot: '',
+      rewardRecipes: '',
+      // 아이콘 세부: 개수, 구성 요소(마법 부여 광택 등)
+      iconCount: '',
+      iconComponents: {},
+      // 글 꾸밈: 색(이름 또는 #rrggbb), 굵게·기울임·밑줄
+      titleStyle: { color: '', bold: false, italic: false, underlined: false },
+      descStyle: { color: '', bold: false, italic: false, underlined: false },
+      // 조건 묶기: all(모두) / any(하나만) / custom(직접 묶기). 비어 있으면 requireAll 을 따른다.
+      requireMode: '',
+      requireGroups: [],
+      telemetry: false,
       criteria: [newCriterion('vanilla', [])],
     };
   }
@@ -185,15 +202,41 @@
     return out;
   }
 
+  /** 꾸밈이 없으면 글 그대로, 있으면 꾸밈을 담은 묶음으로. */
+  function styled(textValue, style) {
+    const s = style || {};
+    const extra = clean({
+      color: String(s.color || '').trim() || undefined,
+      bold: s.bold ? true : undefined,
+      italic: s.italic ? true : undefined,
+      underlined: s.underlined ? true : undefined,
+    });
+    return Object.keys(extra).length ? Object.assign({ text: textValue || '' }, extra) : (textValue || '');
+  }
+
+  function requireMode(adv) {
+    return adv.requireMode || (adv.requireAll === false ? 'any' : 'all');
+  }
+
+  /** 직접 묶은 조건들. 지워진 조건 이름과 빈 묶음은 뺀다. */
+  function requireGroups(adv) {
+    const names = new Set(adv.criteria.map((c) => c.name));
+    return (adv.requireGroups || []).map((g) => g.filter((n) => names.has(n))).filter((g) => g.length);
+  }
+
   function advancementJson(project, adv, version) {
     version = version || targets(project)[0];
     const parent = parentId(project, adv);
     const out = {};
     if (parent) out.parent = parent;
     out.display = clean({
-      icon: { id: id(adv.icon) || 'minecraft:stone' },
-      title: adv.title,
-      description: adv.description || '',
+      icon: clean({
+        id: id(adv.icon) || 'minecraft:stone',
+        count: num(adv.iconCount) > 1 ? num(adv.iconCount) : undefined,
+        components: adv.iconComponents && Object.keys(adv.iconComponents).length ? adv.iconComponents : undefined,
+      }),
+      title: styled(adv.title, adv.titleStyle),
+      description: styled(adv.description, adv.descStyle),
       frame: adv.frame,
       background: parent ? undefined : adv.background,
       show_toast: adv.showToast,
@@ -205,16 +248,18 @@
 
     out.criteria = {};
     for (const c of adv.criteria) out.criteria[c.name] = criterionJson(c, version);
-    if (!adv.requireAll && adv.criteria.length > 1) {
-      out.requirements = [adv.criteria.map((c) => c.name)];
-    }
+    const mode = requireMode(adv);
+    if (mode === 'any' && adv.criteria.length > 1) out.requirements = [adv.criteria.map((c) => c.name)];
+    if (mode === 'custom') out.requirements = requireGroups(adv);
 
     const rewards = clean({
       experience: num(adv.rewardXp) || undefined,
       function: adv.rewardFunction ? adv.rewardFunction.trim() : undefined,
       loot: list(adv.rewardLoot).length ? list(adv.rewardLoot) : undefined,
+      recipes: list(adv.rewardRecipes).length ? list(adv.rewardRecipes).map(id) : undefined,
     });
     if (Object.keys(rewards).length) out.rewards = rewards;
+    if (adv.telemetry) out.sends_telemetry_event = true;
     return out;
   }
 
@@ -342,6 +387,19 @@
       if (hasCycle(project, adv)) add(adv, '부모를 따라가면 자기 자신으로 돌아옵니다.');
 
       if (adv.criteria.length === 0) add(adv, '조건이 하나 이상 있어야 합니다.');
+      if (requireMode(adv) === 'custom') {
+        const used = new Set(requireGroups(adv).flat());
+        const left = adv.criteria.map((c) => c.name).filter((n) => !used.has(n));
+        if (used.size === 0) add(adv, '조건 묶음이 비어 있습니다. 묶음에 조건을 하나 이상 넣어 주세요.');
+        else if (left.length) add(adv, '어느 묶음에도 들어 있지 않은 조건이 있습니다: ' + left.join(', '));
+      }
+      const color = (s) => String((s || {}).color || '').trim();
+      for (const c of [color(adv.titleStyle), color(adv.descStyle)]) {
+        if (c && !COLORS.some(([v]) => v === c) && !/^#[0-9a-fA-F]{6}$/.test(c)) add(adv, '글 색은 목록의 색이거나 #rrggbb 모양이어야 합니다: "' + c + '"');
+      }
+      if (String(adv.iconCount || '').trim() && !(num(adv.iconCount) >= 1 && num(adv.iconCount) <= 99 && Number.isInteger(num(adv.iconCount)))) {
+        add(adv, '아이콘 개수는 1~99 의 정수여야 합니다.');
+      }
       const names = new Set();
       for (const c of adv.criteria) {
         if (!/^[A-Za-z0-9_.-]+$/.test(c.name || '')) add(adv, '조건 이름은 영어, 숫자, _ . - 만 쓸 수 있습니다: "' + c.name + '"');
@@ -439,7 +497,7 @@
   }
 
   const api = {
-    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, OVERLAY_DIR, targets, tools, rootOf, PRESETS, EVENTS, BACKGROUNDS,
+    VERSIONS, VERSION_OPTIONS, LINK_FORMAT, LINK_FILE, OVERLAY_DIR, targets, tools, rootOf, COLORS, requireMode, requireGroups, PRESETS, EVENTS, BACKGROUNDS,
     newProject, newAdvancement, newCriterion,
     id, list, advancementId, parentId,
     advancementJson, criterionJson, ruleJson, linksJson, packMeta, buildFiles,
