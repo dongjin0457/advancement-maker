@@ -702,6 +702,7 @@
           { rerender: true }), { hint: '고르면 그 분류의 것만 보입니다.' }),
         field('무엇을 하면', select(c, 'preset', shownOptions, { rerender: true }),
           { hint: '가나다순 · 바닐라 트리거: minecraft:' + preset.trigger })),
+      preset.note ? h('p', { class: 'hint note' }, preset.note) : null,
       preset.fields.length
         ? h('div', { class: 'grid', style: 'margin-top:12px' }, preset.fields.map((f) => presetField(c, f)))
         : null,
