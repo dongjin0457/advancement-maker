@@ -1,6 +1,6 @@
 // 웹앱이 인터넷 없이도 열리게 해 주는 일꾼.
 // 인터넷이 되면 항상 최신 파일을 받아 오고(받은 것은 보관), 안 되면 보관해 둔 것으로 연다.
-const CACHE = 'advmaker-v5';
+const CACHE = 'advmaker-v6';
 const FILES = [
   './',
   'index.html',
@@ -30,7 +30,8 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(request)
+    // 브라우저가 보관해 둔 옛 파일을 쓰지 않고, 매번 서버에 바뀌었는지 물어본다.
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
