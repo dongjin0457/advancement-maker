@@ -105,7 +105,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   margin: 0 auto;
   align-items: start;
 }
-.side { display: grid; gap: 16px; position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow: auto; }
+.side { display: grid; gap: 16px; position: sticky; top: 76px; }
 
 .card {
   background: var(--panel);
@@ -117,7 +117,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .main .card + .card { margin-top: 16px; }
 
-.adv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.adv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  /* 도전과제가 많아지면 이 목록 안에서 스크롤한다. */
+  max-height: max(180px, calc(100vh - 470px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .adv-list button {
   width: 100%;
   text-align: left;
@@ -161,7 +171,7 @@ input[type="text"], input[type="number"], select, textarea {
 }
 textarea { min-height: 130px; font-family: Consolas, "D2Coding", monospace; font-size: 13px; resize: vertical; }
 
-.suggest-wrap { position: relative; }
+.suggest-wrap { position: relative; min-width: 0; }
 .suggest {
   position: absolute;
   z-index: 4;
@@ -183,8 +193,23 @@ textarea { min-height: 130px; font-family: Consolas, "D2Coding", monospace; font
 }
 .suggest li { padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; }
 .suggest li:hover, .suggest li.active { background: var(--accent-soft); }
-.suggest li.more { cursor: default; color: var(--muted); font-size: 12px; }
-.suggest li.more:hover { background: none; }
+.suggest li.selected { font-weight: 600; color: var(--accent); }
+.suggest li.group { cursor: default; color: var(--muted); font-size: 12px; padding-top: 10px; }
+.suggest li.group:hover { background: none; }
+.suggest.up { top: auto; bottom: calc(100% + 4px); }
+
+button.select {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  text-align: left;
+  font-weight: 400;
+}
+.select-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-caret { color: var(--muted); flex: none; }
 
 .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
@@ -233,7 +258,8 @@ pre {
 
 @media (max-width: 860px) {
   .layout { grid-template-columns: minmax(0, 1fr); padding: 12px 12px 60px; }
-  .side { position: static; max-height: none; }
+  .side { position: static; }
+  .adv-list { max-height: 320px; }
   .top { padding: 10px 12px; }
   .notice { margin: 12px 12px 0; }
   .criterion-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

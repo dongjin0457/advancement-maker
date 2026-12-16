@@ -81,6 +81,7 @@
       hidden: true,
       // 목록의 어디를 눌러도(스크롤 막대 포함) 입력칸의 포커스를 뺏지 않는다. 뺏기면 목록이 닫혀 버린다.
       onmousedown: (e) => e.preventDefault(),
+      onclick: (e) => e.preventDefault(), // 이름표(label)가 입력칸을 다시 눌러 목록이 또 열리지 않게 한다
       onscroll: () => { if (box.scrollTop + box.clientHeight >= box.scrollHeight - 60) renderMore(); },
     });
     const wrap = h('div', { class: 'suggest-wrap' }, input, box);
@@ -125,6 +126,7 @@
       shown = 0;
       box.replaceChildren();
       box.hidden = false;
+      placeList(wrap, box);
       box.scrollTop = 0;
       active = -1;
       renderMore();
@@ -159,15 +161,119 @@
     return wrap;
   }
 
+  /** 선택 상자. options 는 [값, 이름] 또는 { group, options } 묶음의 목록. */
   function select(obj, key, options, opts) {
     opts = opts || {};
-    const el = h('select', {
-      onchange: (e) => { obj[key] = e.target.value; opts.rerender ? rerender() : touch(); },
-    }, options.map((o) => Array.isArray(o)
-      ? h('option', { value: o[0] }, o[1])
-      : h('optgroup', { label: o.group }, o.options.map(([value, label]) => h('option', { value: value }, label)))));
-    el.value = obj[key] === undefined ? '' : obj[key];
-    return el;
+    return dropdown(
+      () => (obj[key] === undefined ? '' : obj[key]),
+      (value) => { obj[key] = value; },
+      options, opts);
+  }
+
+  /**
+   * 직접 만든 선택 상자.
+   * 브라우저 기본 선택 상자는 환경에 따라 긴 목록이 스크롤되지 않아서 쓰지 않는다.
+   * 누르면 아래(자리가 없으면 위)에 목록이 뜨고, 목록 안에서 스크롤해 고른다.
+   */
+  function dropdown(get, set, options, opts) {
+    const flat = [];
+    for (const o of options) {
+      if (Array.isArray(o)) flat.push({ value: o[0], label: o[1] });
+      else {
+        flat.push({ group: o.group });
+        o.options.forEach(([value, label]) => flat.push({ value: value, label: label }));
+      }
+    }
+    const choices = flat.filter((o) => !o.group);
+    const currentIndex = () => Math.max(0, choices.findIndex((o) => String(o.value) === String(get())));
+
+    const text = h('span', { class: 'select-text' });
+    const button = h('button', { type: 'button', class: 'select', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' },
+      text, h('span', { class: 'select-caret', 'aria-hidden': 'true' }, '▾'));
+    const box = h('ul', {
+      class: 'suggest',
+      role: 'listbox',
+      hidden: true,
+      onmousedown: (e) => e.preventDefault(), // 버튼의 포커스를 뺏지 않는다 (뺏기면 닫힌다)
+      onclick: (e) => e.preventDefault(),     // 이름표(label)가 버튼을 다시 누르지 않게 한다
+    });
+    const wrap = h('div', { class: 'suggest-wrap' }, button, box);
+    let active = -1;
+
+    const showLabel = () => { text.textContent = choices.length ? choices[currentIndex()].label : ''; };
+    const optionEls = () => box.querySelectorAll('li[role="option"]');
+
+    function close() {
+      box.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+    }
+
+    function choose(index) {
+      set(choices[index].value);
+      showLabel();
+      close();
+      if (opts.rerender) rerender();
+      else touch();
+    }
+
+    function mark(index) {
+      const els = optionEls();
+      if (els[active]) els[active].classList.remove('active');
+      active = index;
+      if (els[active]) {
+        els[active].classList.add('active');
+        els[active].scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function open() {
+      let n = -1;
+      box.replaceChildren(...flat.map((o) => {
+        if (o.group) return h('li', { class: 'group' }, o.group);
+        n += 1;
+        const index = n;
+        return h('li', {
+          role: 'option',
+          class: index === currentIndex() ? 'selected' : '',
+          onclick: () => choose(index),
+        }, o.label);
+      }));
+      box.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      placeList(wrap, box);
+      active = -1;
+      mark(currentIndex());
+    }
+
+    button.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (box.hidden) open();
+      else close();
+    });
+    button.addEventListener('blur', close);
+    button.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') return close();
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (box.hidden) return open();
+        const count = choices.length;
+        return mark((active + (e.key === 'ArrowDown' ? 1 : -1) + count) % count);
+      }
+      if ((e.key === 'Enter' || e.key === ' ') && !box.hidden && active >= 0) {
+        e.preventDefault();
+        choose(active);
+      }
+    });
+
+    showLabel();
+    return wrap;
+  }
+
+  /** 목록을 아래로 펼칠 자리가 모자라고 위가 더 넓으면 위로 펼친다. */
+  function placeList(wrap, box) {
+    const rect = wrap.getBoundingClientRect();
+    const below = window.innerHeight - rect.bottom;
+    box.classList.toggle('up', below < 260 && rect.top > below);
   }
 
   function check(obj, key, label, opts) {
@@ -342,12 +448,10 @@
           h('button', { type: 'button', class: 'small', onclick: () => addCriterion(adv, 'plugin') }, '+ 플러그인 조건'))),
       adv.criteria.length > 1
         ? h('div', { style: 'margin-top:12px; max-width:320px' },
-          field('조건이 여러 개일 때', h('select', {
-            value: undefined,
-            onchange: (e) => { adv.requireAll = e.target.value === 'all'; touch(); },
-          },
-            h('option', { value: 'all', selected: adv.requireAll }, '모두 채워야 달성'),
-            h('option', { value: 'any', selected: !adv.requireAll }, '하나만 채워도 달성'))))
+          field('조건이 여러 개일 때', dropdown(
+            () => (adv.requireAll ? 'all' : 'any'),
+            (value) => { adv.requireAll = value === 'all'; },
+            [['all', '모두 채워야 달성'], ['any', '하나만 채워도 달성']], {})))
         : null,
       adv.criteria.map((c) => criterionBox(adv, c)));
   }
