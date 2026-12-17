@@ -579,6 +579,21 @@
       if (!String(adv.title || '').trim()) add(adv, '제목이 비어 있습니다.');
       if (!id(adv.icon)) add(adv, '아이콘 아이템이 비어 있습니다.');
       if (adv.parent === '@custom' && !String(adv.parentCustom || '').trim()) add(adv, '부모 도전과제 id 가 비어 있습니다.');
+      // 게임에 없는 바닐라 도전과제를 부모로 적으면 게임이 이 도전과제를 화면에 올리지 못한다.
+      if (adv.parent === '@custom') {
+        const s = String(adv.parentCustom || '').trim().toLowerCase();
+        const path = s.startsWith('minecraft:') ? s.slice(10) : (s && !s.includes(':') ? s : '');
+        if (path) {
+          for (const v of targets(project)) {
+            const names = vanillaList(v).map((e) => e[0]);
+            if (!names.length || names.includes(path)) continue;
+            const group = path.split('/')[0] + '/';
+            const near = vanillaList(v).filter((e) => e[0].startsWith(group)).slice(0, 8).map((e) => e[0] + ' (' + e[1] + ')');
+            add(adv, '부모 도전과제 "minecraft:' + path + '" 은(는) ' + v + ' 게임에 없습니다. 이대로면 게임이 이 도전과제를 읽지 못합니다.' + (near.length ? ' 있는 것: ' + near.join(', ') : ''));
+            break;
+          }
+        }
+      }
       if (hasCycle(project, adv)) add(adv, '부모를 따라가면 자기 자신으로 돌아옵니다.');
 
       if (adv.criteria.length === 0) add(adv, '조건이 하나 이상 있어야 합니다.');
