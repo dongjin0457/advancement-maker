@@ -269,6 +269,39 @@
 
   const hasTag = (v) => list(v).some((x) => x.startsWith('#'));
 
+  // ── 없는 이름 찾기 ──
+  // 게임에 없는 블록·아이템 이름이 하나라도 있으면 게임이 그 도전과제 파일을 통째로 읽지 못한다.
+  const idData = typeof module !== 'undefined' && module.exports ? require('./ids.js') : root.AMIds;
+
+  /** 입력칸에 적힌 이름 중 게임에 없는 것마다 알릴 말을 만든다. 다른 팩의 이름(minecraft: 가 아닌 것)은 보지 않는다. */
+  function unknownNames(project, field, value, tagRegistry) {
+    if (!takesIds(field) || typeof field.list !== 'string') return [];
+    const versions = targets(project);
+    const lists = versions.map((v) => ((idData || {})[v] || {})[field.list]);
+    if (lists.some((l) => !Array.isArray(l))) return [];
+    const tags = tagRegistry ? tagNames(project, tagRegistry) : [];
+    const out = [];
+    for (const raw of list(value)) {
+      const isTag = raw.startsWith('#');
+      const name = raw.replace(/^#/, '');
+      if (name.includes(':') && !name.startsWith('minecraft:')) continue;
+      const short = name.replace(/^minecraft:/, '');
+      if (isTag) {
+        if (!tagRegistry || tags.includes(short)) continue;
+        const near = tags.filter((t) => t.includes(short)).slice(0, 5).map((t) => '#' + t);
+        out.push('"#' + short + '" 이라는 태그는 없습니다.' + (near.length ? ' 비슷한 것: ' + near.join(', ') : ''));
+        continue;
+      }
+      if (lists.every((l) => l.includes(short))) continue;
+      // 여러 종류를 한꺼번에 가리키는 태그가 있으면 먼저 권한다. (예: bed → #beds)
+      const near = tags.filter((t) => t.includes(short)).slice(0, 2).map((t) => '#' + t + ' (전부)')
+        .concat(lists[0].filter((x) => lists.every((l) => l.includes(x)) && x.includes(short)).slice(0, 6));
+      out.push('"' + short + '" 은(는) ' + (lists.some((l) => l.includes(short)) ? '고른 버전 모두에 있는 이름이 아닙니다.' : '게임에 없는 이름입니다.')
+        + (near.length ? ' 비슷한 것: ' + near.join(', ') : ''));
+    }
+    return out;
+  }
+
   // ── 세부 상태(NBT) ──
   const nbtData = typeof module !== 'undefined' && module.exports ? require('./nbt.js') : root.AMNbt;
 
@@ -568,7 +601,7 @@
         if (!/^[A-Za-z0-9_.-]+$/.test(c.name || '')) add(adv, '조건 이름은 영어, 숫자, _ . - 만 쓸 수 있습니다: "' + c.name + '"');
         else if (names.has(c.name)) add(adv, '조건 이름이 겹칩니다: "' + c.name + '"');
         names.add(c.name);
-        validateCriterion(c, (text) => add(adv, '조건 ' + c.name + ': ' + text));
+        validateCriterion(c, (text) => add(adv, '조건 ' + c.name + ': ' + text), project);
       }
       // 고칠 것이 없으면, 만들어질 json 을 게임 규격과 대조해 본다. (참고용 — 내려받기를 막지는 않는다)
       if (!problems.some((p) => p.uid === adv.uid)) {
@@ -589,7 +622,7 @@
     return problems;
   }
 
-  function validateCriterion(c, add) {
+  function validateCriterion(c, add, project) {
     if (c.kind === 'raw') {
       try {
         const o = JSON.parse(c.raw);
@@ -610,6 +643,7 @@
         const v = (c.fields || {})[field.key];
         if (field.required && (v === undefined || String(v).trim() === '')) add('"' + field.label + '" 을(를) 채워 주세요.');
         if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('"' + field.label + '" 은(는) 숫자여야 합니다.');
+        for (const text of unknownNames(project, field, v, fieldTags(c.preset, field))) add('"' + field.label.replace(' (비우면 아무거나)', '') + '" 칸: ' + text + ' (이대로면 게임이 이 도전과제를 읽지 못합니다)');
         if (takesIds(field) && hasTag(v) && !fieldTags(c.preset, field)) add('"' + field.label + '" 칸은 #태그를 쓸 수 없습니다. 이름을 하나씩 적어 주세요.');
       }
       for (const ex of c.extras || []) {
@@ -617,6 +651,7 @@
         if (!x) continue;
         for (const field of x.fields) {
           const v = (ex.fields || {})[field.key];
+          for (const text of unknownNames(project, field, v, extraFieldTags(c.preset, ex, field))) add('추가 조건 "' + x.label + '" 의 "' + field.label.replace(' (비우면 아무거나)', '') + '" 칸: ' + text);
           if (takesIds(field) && hasTag(v) && !extraFieldTags(c.preset, ex, field)) add('추가 조건 "' + x.label + '" 의 "' + field.label + '" 칸은 #태그를 쓸 수 없습니다.');
           if (field.type === 'nbt' && presets.nbtProblem(v)) add('추가 조건 "' + x.label + '" 의 NBT: ' + presets.nbtProblem(v));
           if (field.type === 'number' && v !== undefined && v !== '' && num(v) === undefined) add('추가 조건 "' + x.label + '" 의 "' + field.label + '" 은(는) 숫자여야 합니다.');
