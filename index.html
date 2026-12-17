@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="도전과제">
-  <link rel="stylesheet" href="style.css?v=90ea9d06">
+  <link rel="stylesheet" href="style.css?v=5cdc89de">
 </head>
 <body>
   <header class="top">
@@ -21,9 +21,13 @@
       <span class="version">마인크래프트 1.21.11 · 26.2 데이터팩</span>
     </div>
     <div class="actions">
+      <button id="btn-undo" type="button" class="ghost" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+      <button id="btn-redo" type="button" class="ghost" title="다시 하기 (Ctrl+Y)">↷ 다시 하기</button>
       <button id="btn-new" type="button" class="ghost">새로 만들기</button>
       <button id="btn-open" type="button" class="ghost">작업 불러오기</button>
       <button id="btn-save" type="button" class="ghost">작업 저장</button>
+      <button id="btn-import" type="button" class="ghost">도전과제 가져오기</button>
+      <button id="btn-share" type="button" class="ghost">공유 링크</button>
       <button id="btn-download" type="button" class="primary">데이터팩 내려받기</button>
       <input id="file-open" type="file" accept=".json,application/json" hidden>
     </div>
@@ -62,8 +66,9 @@
   <script src="js/schema.js?v=40221a63"></script>
   <script src="js/schema-tools.js?v=c0f47170"></script>
   <script src="js/nbt.js?v=c76c0ed2"></script>
-  <script src="js/model.js?v=451fcfa3"></script>
+  <script src="js/extra.js?v=9ddd7fa1"></script>
+  <script src="js/model.js?v=3b3bf44c"></script>
   <script src="js/zip.js?v=f798c749"></script>
-  <script src="js/app.js?v=2e67e153"></script>
+  <script src="js/app.js?v=0ccdd9c9"></script>
 </body>
 </html>

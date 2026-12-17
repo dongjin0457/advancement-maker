@@ -330,6 +330,17 @@ details.more { margin-top: 14px; }
 .nbt-name { font-size: 13px; font-weight: 600; word-break: break-word; }
 @media (max-width: 560px) { .nbt-row { grid-template-columns: minmax(0, 1fr) auto; } .nbt-name { grid-column: 1 / -1; } }
 
+button:disabled { opacity: .4; cursor: default; }
+.dialog { width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; background: var(--panel); color: var(--text); }
+.dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.dialog h3 { margin: 18px 0 8px; font-size: 14px; }
+.dialog-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.dialog-row > .dropdown, .dialog-row > div:first-child { flex: 1 1 260px; min-width: 0; }
+.bad-text { color: var(--warn); }
+.piece { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.mini-code { margin: 6px 0 0; padding: 8px; background: var(--code); border-radius: 6px; font-size: 12px; overflow: auto; max-height: 160px; }
+.state-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+
 .credit { max-width: 1280px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12px; }
 .credit a { color: inherit; }
 

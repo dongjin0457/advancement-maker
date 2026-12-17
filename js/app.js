@@ -4,6 +4,7 @@
 
   const STORE_KEY = 'advmaker.project';
   const state = { project: load(), selected: '' };
+  // (되돌리기의 출발점은 아래 "시작"에서 잡는다)
   state.selected = state.project.advancements[0] ? state.project.advancements[0].uid : '';
 
   const $ = (id) => document.getElementById(id);
@@ -413,7 +414,50 @@
     return AM.newProject();
   }
 
+  // ── 되돌리기 ──
+  // 바뀔 때마다 잠깐 기다렸다가 그때의 작업을 한 단계로 적어 둔다. (이어서 친 글자는 한 단계로 묶인다)
+  const history = { past: [], future: [], last: '', timer: 0 };
+  const HISTORY_MAX = 100;
+
+  function commitHistory() {
+    clearTimeout(history.timer);
+    history.timer = 0;
+    const now = JSON.stringify(state.project);
+    if (now === history.last) return;
+    history.past.push(history.last);
+    if (history.past.length > HISTORY_MAX) history.past.shift();
+    history.future = [];
+    history.last = now;
+    showHistoryButtons();
+  }
+
+  function showHistoryButtons() {
+    if (!$('btn-undo')) return;
+    $('btn-undo').disabled = history.past.length === 0;
+    $('btn-redo').disabled = history.future.length === 0;
+  }
+
+  /** back: true 면 되돌리기, false 면 다시 하기. */
+  function stepHistory(back) {
+    commitHistory();
+    const from = back ? history.past : history.future;
+    if (from.length === 0) return;
+    (back ? history.future : history.past).push(history.last);
+    history.last = from.pop();
+    state.project = normalize(JSON.parse(history.last));
+    if (!state.project.advancements.some((x) => x.uid === state.selected)) {
+      state.selected = state.project.advancements[0] ? state.project.advancements[0].uid : '';
+    }
+    try { localStorage.setItem(STORE_KEY, history.last); } catch (e) { /* 넘어간다 */ }
+    renderPack();
+    renderList();
+    renderEditor();
+    showHistoryButtons();
+  }
+
   function save() {
+    clearTimeout(history.timer);
+    history.timer = setTimeout(commitHistory, 500);
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(state.project));
     } catch (e) { /* 저장 공간을 못 쓰는 환경이면 그냥 넘어간다 */ }
@@ -426,9 +470,11 @@
     const project = Object.assign(base, p);
     project.advancements = p.advancements.map((a) => {
       const adv = Object.assign(AM.newAdvancement({ advancements: [] }), a);
-      const blank = { color: '', bold: false, italic: false, underlined: false };
-      adv.titleStyle = Object.assign({}, blank, a.titleStyle);
-      adv.descStyle = Object.assign({}, blank, a.descStyle);
+      adv.titleStyle = Object.assign(AM.blankStyle(), a.titleStyle);
+      adv.descStyle = Object.assign(AM.blankStyle(), a.descStyle);
+      for (const key of ['titleExtra', 'descExtra']) {
+        adv[key] = (Array.isArray(a[key]) ? a[key] : []).map((p) => ({ kind: p.kind === 'translate' ? 'translate' : 'text', text: String(p.text || ''), style: Object.assign(AM.blankStyle(), p.style) }));
+      }
       adv.iconComponents = a.iconComponents && typeof a.iconComponents === 'object' ? a.iconComponents : {};
       adv.requireGroups = Array.isArray(a.requireGroups) ? a.requireGroups.map((g) => g.slice()) : [];
       adv.criteria = (a.criteria || []).map((c) => {
@@ -496,6 +542,14 @@
     return out;
   }
 
+  /** 목록에 보일 이름. 번역 키로 된 제목은 바닐라의 한국어 제목이나 id 로 바꿔 보여 준다. */
+  function shownTitle(adv) {
+    if (adv.titleKind !== 'translate') return adv.title || adv.path;
+    const found = AM.vanillaList(AM.targets(state.project)[0])
+      .find(([id]) => 'advancements.' + id.replace(/\//g, '.') + '.title' === adv.title);
+    return (found && found[1]) || adv.path;
+  }
+
   function renderList() {
     const problems = new Set(AM.validate(state.project).map((p) => p.uid));
     const items = ordered().map(({ adv, depth }) =>
@@ -507,7 +561,7 @@
           onclick: () => { state.selected = adv.uid; rerender(); scrollToEditor(); },
         },
           depth > 0 ? h('span', { class: 'branch' }, '└') : null,
-          h('span', { class: 'name' }, adv.title || adv.path),
+          h('span', { class: 'name' }, shownTitle(adv)),
           adv.criteria.some((c) => c.kind === 'plugin') ? h('span', { class: 'badge' }, '플러그인') : null,
           problems.has(adv.uid) ? h('span', { class: 'badge warn' }, '확인 필요') : null)));
     $('adv-list').replaceChildren(...(items.length ? items : [h('li', { class: 'empty' }, '아직 없습니다. "+ 추가"를 눌러 만드세요.')]));
@@ -578,7 +632,42 @@
       h('div', { class: 'checks' },
         check(style, 'bold', '굵게'),
         check(style, 'italic', '기울임'),
-        check(style, 'underlined', '밑줄')));
+        check(style, 'underlined', '밑줄'),
+        check(style, 'strikethrough', '취소선'),
+        check(style, 'obfuscated', '흐림 글자')));
+  }
+
+  const TEXT_KINDS = [['text', '적은 글 그대로'], ['translate', '번역 키 (게임 언어에 맞춰 보임)']];
+
+  /** 제목(which: 'title')·설명('desc') 글의 세부: 종류, 꾸밈, 글꼴, 이어 붙이는 조각들. */
+  function textBlock(adv, which, label) {
+    const rawKey = which + 'Raw';
+    if (adv[rawKey] !== undefined && adv[rawKey] !== null && adv[rawKey] !== '') {
+      return h('div', { class: 'extra' },
+        h('div', { class: 'extra-head' }, h('strong', null, label + ' — 가져온 글 구성을 그대로 쓰는 중'),
+          h('button', { type: 'button', class: 'small danger', onclick: () => { delete adv[rawKey]; rerender(); } }, '지우고 다시 적기')),
+        h('pre', { class: 'mini-code' }, JSON.stringify(adv[rawKey], null, 2)));
+    }
+    const extraKey = which + 'Extra';
+    if (!Array.isArray(adv[extraKey])) adv[extraKey] = [];
+    const pieces = adv[extraKey];
+    if (!adv[which + 'Kind']) adv[which + 'Kind'] = 'text';
+    return h('div', { class: 'extra' },
+      styleRow(label, adv[which + 'Style']),
+      h('div', { class: 'grid', style: 'margin-top:8px' },
+        field(label + ' 글의 종류', select(adv, which + 'Kind', TEXT_KINDS), { hint: '번역 키를 고르면 위의 ' + label + ' 칸에 키를 적습니다. 예: advancements.story.root.title' }),
+        field('글꼴 (선택)', text(adv[which + 'Style'], 'font', { placeholder: 'minecraft:default' }), { hint: '리소스팩의 글꼴 id. 비우면 기본 글꼴.' })),
+      pieces.map((p, i) => h('div', { class: 'piece' },
+        h('div', { class: 'extra-head' }, h('strong', null, '이어 붙이는 조각 ' + (i + 1)),
+          h('button', { type: 'button', class: 'small danger', onclick: () => { pieces.splice(i, 1); rerender(); } }, '빼기')),
+        h('div', { class: 'grid' },
+          field('글', text(p, 'text')),
+          field('종류', select(p, 'kind', TEXT_KINDS))),
+        styleRow('꾸밈', p.style))),
+      h('button', {
+        type: 'button', class: 'small',
+        onclick: () => { pieces.push({ kind: 'text', text: '', style: AM.blankStyle() }); rerender(); },
+      }, '+ 다른 색·꾸밈의 글 이어 붙이기'));
   }
 
   /** 표시의 세부: 글 꾸밈, 아이콘 개수와 구성 요소, 통계 전송. */
@@ -663,16 +752,19 @@
   function displayDetails(adv) {
     const s = adv.titleStyle;
     const d = adv.descStyle;
-    const used = !!(s.color || s.bold || s.italic || s.underlined || d.color || d.bold || d.italic || d.underlined
-      || String(adv.iconCount || '').trim() || adv.telemetry);
+    const styledNow = (x) => !!(x.color || x.bold || x.italic || x.underlined || x.strikethrough || x.obfuscated || x.font);
+    const used = !!(styledNow(s) || styledNow(d) || adv.titleKind === 'translate' || adv.descKind === 'translate'
+      || (adv.titleExtra || []).length || (adv.descExtra || []).length || adv.titleRaw !== undefined || adv.descRaw !== undefined
+      || String(adv.iconCount || '').trim() || adv.telemetry || adv.noDisplay);
     return h('details', { class: 'more', open: used },
-      h('summary', null, '표시 세부 설정 (글 색·꾸밈, 아이콘 개수)'),
-      styleRow('제목', s),
-      styleRow('설명', d),
+      h('summary', null, '표시 세부 설정 (글 색·꾸밈·번역 키, 아이콘 개수)'),
+      textBlock(adv, 'title', '제목'),
+      textBlock(adv, 'desc', '설명'),
       h('div', { class: 'grid', style: 'margin-top:12px' },
         field('아이콘 개수', text(adv, 'iconCount', { placeholder: '1', number: true }), { hint: '아이콘 오른쪽 아래에 보이는 숫자 (1~99)' })),
       h('div', { class: 'checks', style: 'margin-top:12px' },
-        check(adv, 'telemetry', '달성 기록을 통계 전송에 포함 (보통 끔)')));
+        check(adv, 'telemetry', '달성 기록을 통계 전송에 포함 (보통 끔)'),
+        check(adv, 'noDisplay', '화면에 보이지 않는 도전과제로 만들기 (제목·아이콘 없이)')));
   }
 
   /** 조건을 직접 묶기: 모든 묶음을 채워야 달성, 묶음 안에서는 하나만 채우면 된다. */
@@ -1029,6 +1121,102 @@
     return 'json 직접 입력';
   }
 
+  // ── 정해진 칸이 없는 자리 ──
+  const FREE_KINDS = [['obj', '세부 항목 { }'], ['list', '여러 개 [ ]'], ['str', '글'], ['num', '숫자'], ['bool', '예 / 아니오']];
+  const freeKind = (v) => (Array.isArray(v) ? 'list' : v === null || v === undefined ? 'obj' : typeof v === 'object' ? 'obj'
+    : typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : 'str');
+  const freeDefault = (kind) => (kind === 'obj' ? {} : kind === 'list' ? [] : kind === 'num' ? 0 : kind === 'bool' ? true : '');
+
+  /** 규격에 칸이 정해지지 않은 값을 버튼으로 짠다: 모양을 고르고, 항목을 넣고, 값을 적는다. */
+  function editFree(value, set, depth) {
+    if (depth > 40) return h('span', { class: 'hint' }, '(너무 깊습니다)');
+    if (value === undefined || value === null) { value = {}; set(value); }
+    const kind = freeKind(value);
+    const picker = h('div', { class: 'tree-shape' },
+      dropdown(() => kind, (v) => { if (v !== kind) set(freeDefault(v)); }, FREE_KINDS, { rerender: true }));
+    let body;
+    if (kind === 'obj') {
+      const name = h('input', {
+        type: 'text', placeholder: '넣을 항목의 이름', spellcheck: 'false', autocomplete: 'off',
+        onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } },
+      });
+      const add = () => {
+        const key = name.value.trim();
+        if (!key || key in value) return;
+        value[key] = '';
+        rerender();
+      };
+      body = h('div', { class: 'tree-struct' },
+        Object.keys(value).map((key) => h('div', { class: 'tree-row' },
+          h('div', { class: 'tree-key' }, koKey(key),
+            h('button', { type: 'button', class: 'small danger', onclick: () => { delete value[key]; rerender(); } }, '빼기')),
+          h('div', { class: 'tree-val' }, editFree(value[key], (v) => { value[key] = v; }, depth + 1)))),
+        h('div', { class: 'tree-add' }, h('div', { class: 'tree-mapadd' }, name,
+          h('button', { type: 'button', class: 'small', onclick: add }, '+ 넣기'))));
+    } else if (kind === 'list') {
+      body = h('div', { class: 'tree-list' },
+        value.map((item, i) => h('div', { class: 'tree-row' },
+          h('div', { class: 'tree-key' }, (i + 1) + '번째',
+            h('button', { type: 'button', class: 'small danger', onclick: () => { value.splice(i, 1); rerender(); } }, '빼기')),
+          h('div', { class: 'tree-val' }, editFree(item, (v) => { value[i] = v; }, depth + 1)))),
+        h('button', { type: 'button', class: 'small', onclick: () => { value.push(''); rerender(); } }, '+ 하나 추가'));
+    } else if (kind === 'bool') {
+      body = dropdown(() => String(value === true), (v) => { set(v === 'true'); }, [['true', '예'], ['false', '아니오']], {});
+    } else if (kind === 'num') {
+      body = h('input', {
+        type: 'text', inputmode: 'decimal', value: String(value), placeholder: '숫자',
+        oninput: (e) => { const v = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(v)) { set(v); touch(); } },
+      });
+    } else {
+      body = h('input', {
+        type: 'text', value: value, spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
+        oninput: (e) => { set(e.target.value); touch(); },
+      });
+    }
+    return h('div', { class: 'tree-union' }, picker, body);
+  }
+
+  /** 블록 상태 조건: 그 블록이 가질 수 있는 상태를 고르고, 정확한 값이나 범위를 정한다. */
+  function blockStateBox(value, owner) {
+    const blocks = owner && (owner.blocks || owner.block || owner.fluids) || '';
+    const known = AM.blockStates(state.project, Array.isArray(blocks) ? blocks.join(',') : String(blocks || ''));
+    const names = Object.keys(known).sort();
+    const left = names.filter((n) => !(n in value));
+    const rows = Object.keys(value).map((name) => {
+      const values = known[name] || [];
+      const ranged = value[name] && typeof value[name] === 'object';
+      const one = (get, put) => (values.length
+        ? dropdown(get, put, [['', '(정하지 않음)']].concat(values.map((v) => [v, v])), {})
+        : h('input', { type: 'text', value: get(), oninput: (e) => { put(e.target.value); touch(); } }));
+      return h('div', { class: 'tree-row' },
+        h('div', { class: 'tree-key' }, name,
+          h('button', { type: 'button', class: 'small danger', onclick: () => { delete value[name]; rerender(); } }, '빼기')),
+        h('div', { class: 'state-row' },
+          dropdown(() => (ranged ? 'range' : 'exact'), (v) => { value[name] = v === 'range' ? {} : (values[0] || ''); },
+            [['exact', '정확히 이 값'], ['range', '범위 (최소~최대)']], { rerender: true }),
+          ranged
+            ? [one(() => String(value[name].min === undefined ? '' : value[name].min), (v) => { if (v === '') delete value[name].min; else value[name].min = v; }),
+              one(() => String(value[name].max === undefined ? '' : value[name].max), (v) => { if (v === '') delete value[name].max; else value[name].max = v; })]
+            : one(() => String(value[name]), (v) => { value[name] = v; })));
+    });
+    const typed = h('input', { type: 'text', placeholder: '상태 이름 직접 적기', spellcheck: 'false', autocomplete: 'off' });
+    const add = (name) => {
+      name = String(name || '').trim();
+      if (!name || name in value) return;
+      value[name] = (known[name] || [''])[0];
+    };
+    return h('div', { class: 'tree-struct' },
+      h('p', { class: 'hint' }, (blocks && String(blocks).length ? '위에 적은 블록이 가질 수 있는 상태입니다.' : '블록을 정하지 않아 모든 블록의 상태가 보입니다.')
+        + ' 예: 다 자란 밀은 age 가 7 입니다.'),
+      rows,
+      h('div', { class: 'tree-add' },
+        left.length
+          ? dropdown(() => '', add, [['', '+ 상태 넣기 (' + left.length + '가지)']].concat(left.map((n) => [n, n])), { rerender: true })
+          : null,
+        h('div', { class: 'tree-mapadd' }, typed,
+          h('button', { type: 'button', class: 'small', onclick: () => { add(typed.value); rerender(); } }, '+ 넣기'))));
+  }
+
   /** 값 하나의 편집 칸. set 으로 바뀐 값을 돌려준다. */
   function editNode(S, node, value, set, ctx, depth) {
     const n = T.resolve(S, node, ctx);
@@ -1103,22 +1291,8 @@
             if (e.target.value.trim() !== '' && Number.isFinite(v)) { set(v); touch(); }
           },
         });
-      default: {
-        const area = h('textarea', {
-          spellcheck: 'false', style: 'min-height:70px',
-          value: JSON.stringify(value === undefined ? {} : value, null, 2),
-          oninput: (e) => {
-            try {
-              set(JSON.parse(e.target.value));
-              area.classList.remove('bad');
-              touch();
-            } catch (err) {
-              area.classList.add('bad');
-            }
-          },
-        });
-        return h('div', null, area, h('p', { class: 'hint' }, '이 자리는 정해진 칸이 없어 json 으로 적습니다.'));
-      }
+      default:
+        return editFree(value, set, depth);
     }
   }
 
@@ -1128,6 +1302,8 @@
       set(value);
     }
     const fields = T.fieldsOf(S, n, value, ctx);
+    // 블록 상태(state)는 블록에 맞는 상태 이름과 값을 내놓는다.
+    if (ctx && ctx.key === 'state' && fields.fixed.length === 0 && fields.maps.length > 0) return blockStateBox(value, ctx.obj);
     // 꼭 있어야 하는 항목은 비어 있으면 채워 둔다.
     for (const f of fields.fixed) {
       if (!f.o && !(f.key in value)) value[f.key] = T.defaultValue(S, f.t, { obj: value, key: f.key, parent: ctx });
@@ -1422,9 +1598,8 @@
     const box = $('notice');
     box.hidden = false;
     box.className = 'notice' + (ok ? ' ok' : '');
-    box.replaceChildren(
-      h('strong', null, title),
-      lines.length ? h('ul', null, lines.map((line) => h('li', null, line))) : null);
+    box.replaceChildren(h('strong', null, title));
+    if (lines.length) box.append(h('ul', null, lines.map((line) => h('li', null, line))));
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
@@ -1478,11 +1653,168 @@
     }).catch((e) => notice('작업 파일을 불러오지 못했습니다.', [e.message]));
   }
 
+  // ── 도전과제 가져오기 ──
+  const TAB_KO = { story: '마인크래프트', adventure: '모험', husbandry: '농사', nether: '네더', end: '엔드' };
+
+  function addImported(json, path, format) {
+    const result = AM.importAdvancement(state.project, json, path, format);
+    state.project.advancements.push(result.adv);
+    state.selected = result.adv.uid;
+    return result;
+  }
+
+  function importDialog() {
+    const dialog = h('dialog', { class: 'dialog' });
+    const status = h('p', { class: 'hint' }, '');
+    const done = (count, notes) => {
+      dialog.close();
+      dialog.remove();
+      renderPack();
+      rerender();
+      notice('도전과제 ' + count + '개를 가져왔습니다.', ['조건은 "전체 항목" 편집으로 들어옵니다. 원래 내용이 그대로 남아 있습니다.'].concat(notes), true);
+      scrollToEditor();
+    };
+    const fail = (e) => { status.textContent = '가져오지 못했습니다: ' + e.message; status.className = 'hint bad-text'; };
+
+    // 1) 바닐라 도전과제
+    const version = AM.targets(state.project)[0];
+    const picked = { id: '' };
+    const groups = {};
+    for (const [id, name] of AM.vanillaList(version)) {
+      const tab = id.split('/')[0];
+      (groups[tab] = groups[tab] || []).push([id, (name ? name + ' — ' : '') + id]);
+    }
+    const options = [['', '(고르세요)']].concat(Object.keys(groups).map((tab) => ({ group: TAB_KO[tab] || tab, options: byName(groups[tab]) })));
+    const loadVanilla = () => {
+      if (!picked.id) return;
+      status.className = 'hint';
+      status.textContent = '받는 중…';
+      fetch(AM.VANILLA_SOURCE(version, picked.id))
+        .then((res) => { if (!res.ok) throw new Error('받지 못했습니다 (' + res.status + '). 인터넷 연결을 확인해 주세요.'); return res.json(); })
+        .then((json) => {
+          const r = addImported(json, picked.id, version);
+          done(1, r.notes.concat(['제목과 설명은 번역 키라서 게임 언어에 맞춰 보입니다. 바꾸려면 "표시 세부 설정"에서 글의 종류를 고치세요.']));
+        })
+        .catch(fail);
+    };
+
+    // 2) 붙여 넣기
+    const pathInput = h('input', { type: 'text', placeholder: 'my_advancement', spellcheck: 'false', autocomplete: 'off' });
+    const area = h('textarea', { spellcheck: 'false', placeholder: '{ "display": { … }, "criteria": { … } }', style: 'min-height:140px' });
+    const loadPasted = () => {
+      try {
+        const r = addImported(JSON.parse(area.value), pathInput.value || 'imported');
+        done(1, r.notes);
+      } catch (e) { fail(e); }
+    };
+
+    // 3) 파일 여러 개
+    const files = h('input', {
+      type: 'file', accept: '.json,application/json', multiple: true, hidden: true,
+      onchange: (e) => {
+        const list = Array.from(e.target.files);
+        Promise.all(list.map((f) => f.text().then((raw) => [f.name, JSON.parse(raw)])))
+          .then((all) => {
+            const notes = [];
+            // 부모가 먼저 들어오도록 두 번 훑는다: 한 번 넣고, 부모 id 를 다시 잇는다.
+            const added = all.map(([name, json]) => { const r = addImported(json, name); notes.push(...r.notes); return [r.adv, json]; });
+            for (const [adv, json] of added) {
+              const parent = state.project.advancements.find((x) => AM.advancementId(state.project, x) === json.parent);
+              if (parent && parent !== adv) { adv.parent = parent.uid; adv.parentCustom = ''; }
+            }
+            done(added.length, notes);
+          })
+          .catch(fail);
+      },
+    });
+
+    dialog.append(
+      h('div', { class: 'row' }, h('h2', null, '도전과제 가져오기'),
+        h('button', { type: 'button', class: 'small', onclick: () => { dialog.close(); dialog.remove(); } }, '닫기')),
+      h('p', { class: 'hint' }, '이미 있는 도전과제를 지금 작업에 더합니다. 가져온 것은 그대로 이어서 고칠 수 있습니다.'),
+      h('h3', null, '바닐라 도전과제에서 (' + version + ')'),
+      h('div', { class: 'dialog-row' },
+        dropdown(() => picked.id, (v) => { picked.id = v; }, options, {}),
+        h('button', { type: 'button', class: 'primary', onclick: loadVanilla }, '가져오기')),
+      h('p', { class: 'hint' }, '고르면 인터넷에서 그 파일을 받아 옵니다.'),
+      h('h3', null, 'json 붙여 넣기'),
+      field('id (영어 소문자, / 로 폴더 구분)', pathInput),
+      area,
+      h('div', { class: 'dialog-row' }, h('button', { type: 'button', class: 'primary', onclick: loadPasted }, '가져오기')),
+      h('h3', null, '파일에서'),
+      h('div', { class: 'dialog-row' },
+        h('button', { type: 'button', onclick: () => files.click() }, 'json 파일 고르기 (여러 개 가능)'), files),
+      status);
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  // ── 공유 링크 ──
+  // 작업 전체를 주소의 # 뒤에 담는다. (# 뒤는 서버로 보내지지 않는다)
+  const toBase64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const fromBase64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const pipe = (bytes, stream) => new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer().then((b) => new Uint8Array(b));
+
+  function shareLink() {
+    commitHistory();
+    const raw = new TextEncoder().encode(JSON.stringify(state.project));
+    const packed = typeof CompressionStream === 'function'
+      ? pipe(raw, new CompressionStream('deflate-raw')).then((b) => 'z' + toBase64(b))
+      : Promise.resolve('j' + toBase64(raw));
+    packed.then((code) => {
+      const link = location.origin + location.pathname + '#share=' + code;
+      const lines = [
+        '이 주소를 열면 지금 작업이 그대로 열립니다. (길이 ' + link.length + '자)',
+        link.length > 6000 ? '주소가 길어서 일부 메신저에서는 잘릴 수 있습니다. 그럴 땐 "작업 저장" 파일을 보내세요.' : '주소 안에 작업이 통째로 들어 있어, 나중에 고친 내용은 반영되지 않습니다.',
+      ];
+      // 복사가 막힌 환경에서는 주소를 보여 주어 직접 복사하게 한다.
+      const show = (title) => {
+        notice(title, lines, true);
+        const box = h('input', { type: 'text', readonly: true, value: link, onfocus: (e) => e.target.select() });
+        $('notice').append(box);
+      };
+      return copyText(link).then(() => show('공유 링크를 복사했습니다.'), () => show('공유 링크를 만들었습니다. 아래 주소를 복사하세요.'));
+    }).catch((e) => notice('공유 링크를 만들지 못했습니다.', [e.message]));
+  }
+
+  function openShared() {
+    const match = /^#share=([zj])([A-Za-z0-9_-]+)$/.exec(location.hash);
+    if (!match) return;
+    const bytes = fromBase64(match[2]);
+    const text0 = match[1] === 'z' ? pipe(bytes, new DecompressionStream('deflate-raw')) : Promise.resolve(bytes);
+    text0.then((b) => {
+      const project = normalize(JSON.parse(new TextDecoder().decode(b)));
+      window.history.replaceState(null, '', location.pathname + location.search);
+      const mine = state.project.advancements.length > 0 && JSON.stringify(state.project) !== JSON.stringify(AM.newProject());
+      if (mine && JSON.stringify(project) !== JSON.stringify(state.project)
+        && !confirm('공유받은 작업을 열까요? 지금 작업은 "되돌리기"로 다시 불러올 수 있습니다.')) return;
+      state.project = project;
+      state.selected = project.advancements[0] ? project.advancements[0].uid : '';
+      renderPack();
+      rerender();
+      notice('공유받은 작업을 열었습니다.', [], true);
+    }).catch(() => notice('공유 링크를 읽지 못했습니다.', ['주소가 잘렸을 수 있습니다.']));
+  }
+
   // ── 시작 ─────────────────────────────────────────────────
 
   $('btn-add').addEventListener('click', addAdvancement);
   $('btn-download').addEventListener('click', download);
   $('btn-save').addEventListener('click', saveProject);
+  $('btn-import').addEventListener('click', importDialog);
+  $('btn-share').addEventListener('click', shareLink);
+  $('btn-undo').addEventListener('click', () => stepHistory(true));
+  $('btn-redo').addEventListener('click', () => stepHistory(false));
+  // 글을 적는 칸 안에서는 브라우저의 되돌리기가 먼저다.
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    const el = document.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+    e.preventDefault();
+    stepHistory(key === 'z' && !e.shiftKey);
+  });
   $('btn-open').addEventListener('click', () => $('file-open').click());
   $('file-open').addEventListener('change', (e) => {
     if (e.target.files[0]) openProject(e.target.files[0]);
@@ -1502,7 +1834,10 @@
     navigator.serviceWorker.register('sw.js').catch(() => { /* 못 써도 생성기는 그대로 동작한다 */ });
   }
 
+  history.last = JSON.stringify(state.project);
   renderPack();
   renderList();
   renderEditor();
+  showHistoryButtons();
+  openShared();
 })();
