@@ -124,6 +124,25 @@
       type: 'ids', list: 'items', loc: true,
       to: (v) => { const i = item(v); return i ? { condition: 'minecraft:match_tool', predicate: i } : undefined; },
     },
+    text: { type: 'text', to: (v) => String(v || '').trim() || undefined },
+    // 블록 상태: "age=7, lit=true" 또는 범위 "age=3..7"
+    states: {
+      type: 'text',
+      to: (v) => {
+        const out = {};
+        for (const part of String(v || '').split(',')) {
+          const at = part.indexOf('=');
+          if (at < 1) continue;
+          const name = part.slice(0, at).trim();
+          const value = part.slice(at + 1).trim();
+          if (!name || !value) continue;
+          const span = value.split('..');
+          out[name] = span.length === 2 ? nonEmpty({ min: span[0].trim() || undefined, max: span[1].trim() || undefined }) : value;
+        }
+        return Object.keys(out).length ? out : undefined;
+      },
+    },
+    yesno: { type: 'select', to: (v) => (v === 'true' ? true : v === 'false' ? false : undefined) },
     // 직접 build 를 쓰는 조건 전용
     select: { type: 'select' },
     box: { type: 'box' },
@@ -479,7 +498,9 @@
     F('flying', '나는 중 (겉날개·크리에이티브)', 'select', { options: YES_NO }),
     F('on_ground', '땅에 서 있음', 'select', { options: YES_NO }),
     F('on_fire', '몸에 불이 붙음', 'select', { options: YES_NO }),
-  ], (f) => nonEmpty({ flags: flagsOf(f, ['sneaking', 'sprinting', 'swimming', 'flying', 'on_ground', 'on_fire']) }));
+    F('in_water', '물속에 있음', 'select', { options: YES_NO }),
+    F('fall_flying', '겉날개로 활공 중', 'select', { options: YES_NO }),
+  ], (f) => nonEmpty({ flags: flagsOf(f, ['sneaking', 'sprinting', 'swimming', 'flying', 'on_ground', 'on_fire', 'in_water', 'fall_flying']) }));
   X('p_equipment', X_PLAYER, 'player', '플레이어가 들거나 입은 것', EQUIP_FIELDS, equipmentOf);
   X('p_effects', X_PLAYER, 'player', '플레이어에게 걸린 효과', [
     F('effects', '효과', 'effects', { placeholder: 'invisibility' }),
@@ -521,7 +542,13 @@
     F('baby', '새끼임', 'select', { options: YES_NO }),
     F('on_fire', '몸에 불이 붙음', 'select', { options: YES_NO }),
     F('on_ground', '땅에 서 있음', 'select', { options: YES_NO }),
-  ], (f) => nonEmpty({ flags: flagsOf(f, ['baby', 'on_fire', 'on_ground']) }));
+    F('in_water', '물속에 있음', 'select', { options: YES_NO }),
+    F('sneaking', '웅크리는 중', 'select', { options: YES_NO }),
+    F('sprinting', '달리는 중', 'select', { options: YES_NO }),
+    F('swimming', '헤엄치는 중', 'select', { options: YES_NO }),
+    F('flying', '나는 중', 'select', { options: YES_NO }),
+    F('fall_flying', '겉날개로 활공 중', 'select', { options: YES_NO }),
+  ], (f) => nonEmpty({ flags: flagsOf(f, ['baby', 'on_fire', 'on_ground', 'in_water', 'sneaking', 'sprinting', 'swimming', 'flying', 'fall_flying']) }));
   X('e_equipment', X_TARGET, 'entity', '대상이 들거나 입은 것', EQUIP_FIELDS, equipmentOf);
   X('e_effects', X_TARGET, 'entity', '대상에게 걸린 효과', [
     F('effects', '효과', 'effects', { placeholder: 'weakness' }),
@@ -529,7 +556,10 @@
   X('e_distance', X_TARGET, 'entity', '대상까지의 거리', [
     F('min', '최소 거리 (블록)', 'int', { placeholder: '50' }),
     F('max', '최대 거리 (블록)', 'int', { placeholder: '' }),
-  ], (f) => { const r = range(f.min, f.max); return r ? { distance: { absolute: r } } : undefined; });
+    F('axis', '재는 방법', 'select', {
+      options: [['absolute', '직선 거리'], ['horizontal', '수평 거리 (높이 차이는 무시)'], ['x', 'x축 차이 (동서)'], ['y', 'y축 차이 (높이)'], ['z', 'z축 차이 (남북)']],
+    }),
+  ], (f) => { const r = range(f.min, f.max); return r ? { distance: { [f.axis || 'absolute']: r } } : undefined; });
   X('e_location', X_TARGET, 'entity', '대상이 있는 곳', [
     F('dimension', '차원', 'id', { placeholder: 'the_nether', list: 'dimensions' }),
     F('biome', '생물 군계', 'item', { placeholder: 'desert', list: 'biomes' }),
@@ -599,6 +629,167 @@
     F('entity', '종류', 'entity', { placeholder: 'skeleton' }),
   ], (f) => nonEmpty({ source_entity: entity(f.entity) }));
 
+  X('d_is_direct', '피해', 'damage', '직접 때린 피해인지 (발사체·폭발이 아님)', [
+    F('direct', '직접 때린 피해', 'yesno', { options: YES_NO.slice(1) }),
+  ], (f) => nonEmpty({ is_direct: KINDS.yesno.to(f.direct) }));
+  // 방패로 막았는지는 피해 조건의 바깥쪽에 있어, 기본 입력칸으로 둔다.
+  for (const key of ['hurt_entity', 'entity_hurt_player']) {
+    PRESETS[key].fields.push(F('blocked', '방패로 막았는지', 'yesno', { options: YES_NO, at: 'damage.blocked' }));
+  }
+
+  // ── 플레이어와 대상 모두에 쓰는 조건 ──
+  const STATE_HINT = '"이름=값" 꼴. 여러 개는 쉼표로, 범위는 .. 으로: age=7, lit=true, level=3..8';
+  const span = (f, a, b) => range(f[a], f[b]);
+
+  /** 같은 조건을 플레이어용(p_)과 대상용(e_)으로 함께 등록한다. */
+  function both(key, playerLabel, targetLabel, fields, build) {
+    X('p_' + key, X_PLAYER, 'player', playerLabel, fields, build);
+    X('e_' + key, X_TARGET, 'entity', targetLabel, fields, build);
+  }
+
+  both('env', '플레이어 주변 (밝기·하늘·블록·유체)', '대상 주변 (밝기·하늘·블록·유체)', [
+    F('lightMin', '최소 밝기 (0~15)', 'int', { placeholder: '0' }),
+    F('lightMax', '최대 밝기 (0~15)', 'int', { placeholder: '7' }),
+    F('sky', '하늘이 보임', 'yesno', { options: YES_NO }),
+    F('smokey', '모닥불 연기 속', 'yesno', { options: YES_NO }),
+    F('block', '서 있는 자리의 블록' + ANY, 'item', { placeholder: 'water_cauldron', list: 'blocks' }),
+    F('state', '그 블록의 상태 (선택)', 'states', { placeholder: 'level=3', hint: STATE_HINT }),
+    F('fluid', '잠겨 있는 유체' + ANY, 'item', { placeholder: 'water', list: 'fluids' }),
+  ], (f) => nonEmpty({
+    location: nonEmpty({
+      light: nonEmpty({ light: span(f, 'lightMin', 'lightMax') }),
+      can_see_sky: KINDS.yesno.to(f.sky),
+      smokey: KINDS.yesno.to(f.smokey),
+      block: nonEmpty({ blocks: ids(f.block), state: KINDS.states.to(f.state) }),
+      fluid: nonEmpty({ fluids: ids(f.fluid) }),
+    }),
+  }));
+  both('movement', '플레이어의 움직임 (속도·낙하 거리)', '대상의 움직임 (속도·낙하 거리)', [
+    F('speedMin', '최소 속도 (블록/초)', 'int', { placeholder: '10' }),
+    F('speedMax', '최대 속도', 'int', { placeholder: '' }),
+    F('hMin', '최소 수평 속도', 'int', { placeholder: '' }),
+    F('hMax', '최대 수평 속도', 'int', { placeholder: '' }),
+    F('vMin', '최소 수직 속도 (위가 +)', 'int', { placeholder: '' }),
+    F('vMax', '최대 수직 속도', 'int', { placeholder: '' }),
+    F('fallMin', '최소 낙하 거리 (블록)', 'int', { placeholder: '20' }),
+    F('fallMax', '최대 낙하 거리', 'int', { placeholder: '' }),
+  ], (f) => nonEmpty({
+    movement: nonEmpty({
+      speed: span(f, 'speedMin', 'speedMax'),
+      horizontal_speed: span(f, 'hMin', 'hMax'),
+      vertical_speed: span(f, 'vMin', 'vMax'),
+      fall_distance: span(f, 'fallMin', 'fallMax'),
+    }),
+  }));
+  both('passenger', '플레이어가 태우고 있는 것', '대상이 태우고 있는 것', [
+    F('entity', '탄 것의 종류', 'entity', { placeholder: 'parrot' }),
+  ], (f) => nonEmpty({ passenger: entity(f.entity) }));
+  both('team', '플레이어의 팀', '대상의 팀', [
+    F('team', '팀 이름', 'text', { placeholder: 'red', sample: 'red' }),
+  ], (f) => nonEmpty({ team: KINDS.text.to(f.team) }));
+
+  // ── 대상 전용 ──
+  X('e_vehicle', X_TARGET, 'entity', '대상이 타고 있는 것', [
+    F('entity', '탈것 종류', 'entity', { placeholder: 'horse' }),
+  ], (f) => nonEmpty({ vehicle: entity(f.entity) }));
+  X('e_stepping', X_TARGET, 'entity', '대상이 밟고 있는 블록', [
+    F('block', '블록', 'item', { placeholder: 'magma_block', list: 'blocks' }),
+    F('state', '그 블록의 상태 (선택)', 'states', { placeholder: 'lit=true', hint: STATE_HINT }),
+  ], (f) => { const b = nonEmpty({ blocks: ids(f.block), state: KINDS.states.to(f.state) }); return b ? { stepping_on: { block: b } } : undefined; });
+  X('e_target', X_TARGET, 'entity', '대상이 노리고 있는 것 (몬스터의 공격 목표)', [
+    F('entity', '노리는 종류', 'entity', { placeholder: 'villager' }),
+  ], (f) => nonEmpty({ targeted_entity: entity(f.entity) }));
+  X('e_slime', X_TARGET, 'entity', '슬라임·마그마 큐브의 크기', [
+    F('min', '최소 크기 (1 이 가장 작음)', 'int', { placeholder: '1' }),
+    F('max', '최대 크기', 'int', { placeholder: '4' }),
+  ], (f) => { const r = range(f.min, f.max); return r ? { type_specific: { type: 'minecraft:slime', size: r } } : undefined; });
+  X('e_sheep', X_TARGET, 'entity', '양의 털이 깎였는지', [
+    F('sheared', '털이 깎임', 'yesno', { options: YES_NO.slice(1) }),
+  ], (f) => { const v = KINDS.yesno.to(f.sheared); return v === undefined ? undefined : { type_specific: { type: 'minecraft:sheep', sheared: v } }; });
+  X('e_raider', X_TARGET, 'entity', '습격자 (대장·습격 중)', [
+    F('captain', '대장 (현수막을 든 것)', 'yesno', { options: YES_NO }),
+    F('raid', '습격에 참여 중', 'yesno', { options: YES_NO }),
+  ], (f) => { const v = nonEmpty({ is_captain: KINDS.yesno.to(f.captain), has_raid: KINDS.yesno.to(f.raid) }); return v ? { type_specific: Object.assign({ type: 'minecraft:raider' }, v) } : undefined; });
+
+  // ── 플레이어 전용 ──
+  const playerOnly = (inner) => (inner ? { type_specific: Object.assign({ type: 'minecraft:player' }, inner) } : undefined);
+  X('p_slots', X_PLAYER, 'player', '인벤토리에 든 것', [
+    F('slot', '어느 칸', 'select', {
+      options: [['hotbar.*', '핫바 아무 칸'], ['inventory.*', '가방 아무 칸 (핫바 제외)'], ['armor.*', '방어구 아무 칸'], ['enderchest.*', '엔더 상자 아무 칸'],
+        ['weapon.mainhand', '주로 쓰는 손'], ['weapon.offhand', '반대 손'], ['player.cursor', '마우스로 집고 있는 것']],
+    }),
+    F('item', '아이템', 'item', { placeholder: 'totem_of_undying' }),
+    F('min', '최소 개수', 'int', { placeholder: '1' }),
+  ], (f) => { const it = item(f.item); return it ? { slots: { [f.slot || 'hotbar.*']: Object.assign(it, nonEmpty({ count: range(f.min) }) || {}) } } : undefined; });
+  X('p_advancement', X_PLAYER, 'player', '다른 도전과제를 달성했는지', [
+    F('id', '도전과제 id', 'id', { placeholder: 'minecraft:story/mine_diamond', hint: '이 팩의 도전과제는 "이름공간:id" 로 적습니다.' }),
+    F('done', '달성 여부', 'yesno', { options: [['true', '달성했어야 함'], ['false', '달성하지 않았어야 함']] }),
+  ], (f) => playerOnly(id(f.id) ? { advancements: { [id(f.id)]: f.done !== 'false' } } : undefined));
+  X('p_recipe', X_PLAYER, 'player', '제작법을 해금했는지', [
+    F('id', '제작법 id', 'id', { placeholder: 'diamond_pickaxe' }),
+    F('done', '해금 여부', 'yesno', { options: [['true', '해금했어야 함'], ['false', '해금하지 않았어야 함']] }),
+  ], (f) => playerOnly(id(f.id) ? { recipes: { [id(f.id)]: f.done !== 'false' } } : undefined));
+  X('p_stat', X_PLAYER, 'player', '통계 수치', [
+    F('type', '통계 종류', 'select', {
+      options: [['custom', '일반 (점프·이동 거리 등)'], ['mined', '캔 블록'], ['crafted', '만든 아이템'], ['used', '쓴 아이템'], ['broken', '부순 도구'],
+        ['picked_up', '주운 아이템'], ['dropped', '버린 아이템'], ['killed', '처치한 생명체'], ['killed_by', '나를 죽인 생명체']],
+    }),
+    F('stat', '대상 id', 'id', { placeholder: 'jump', sample: 'jump' }),
+    F('min', '최소', 'int', { placeholder: '100' }),
+    F('max', '최대', 'int', { placeholder: '' }),
+  ], (f) => { const r = range(f.min, f.max); return playerOnly(id(f.stat) && r ? { stats: [{ type: 'minecraft:' + (f.type || 'custom'), stat: id(f.stat), value: r }] } : undefined); });
+  X('p_looking', X_PLAYER, 'player', '플레이어가 바라보는 것', [
+    F('entity', '바라보는 종류', 'entity', { placeholder: 'enderman' }),
+  ], (f) => playerOnly(nonEmpty({ looking_at: entity(f.entity) })));
+  const INPUTS = [['forward', '앞으로'], ['backward', '뒤로'], ['left', '왼쪽'], ['right', '오른쪽'], ['jump', '점프'], ['sneak', '웅크리기'], ['sprint', '달리기']];
+  X('p_input', X_PLAYER, 'player', '누르고 있는 키', INPUTS.map(([key, label]) => F(key, label + ' 키', 'yesno', { options: YES_NO })),
+    (f) => { const out = {}; for (const [key] of INPUTS) out[key] = KINDS.yesno.to(f[key]); return playerOnly(nonEmpty({ input: nonEmpty(out) })); });
+
+  // ── 아이템 ──
+  const pred = (key, value) => (value === undefined ? undefined : { predicates: { ['minecraft:' + key]: value } });
+  X('i_durability', X_ITEM, 'item', '아이템의 내구도', [
+    F('min', '남은 내구도 최소', 'int', { placeholder: '' }),
+    F('max', '남은 내구도 최대', 'int', { placeholder: '10' }),
+    F('dmin', '닳은 정도 최소', 'int', { placeholder: '' }),
+    F('dmax', '닳은 정도 최대', 'int', { placeholder: '' }),
+  ], (f) => pred('damage', nonEmpty({ durability: range(f.min, f.max), damage: range(f.dmin, f.dmax) })));
+  X('i_potion', X_ITEM, 'item', '물약의 종류', [
+    F('potion', '물약', 'item', { placeholder: 'strong_healing', list: 'potions', sample: 'healing' }),
+  ], (f) => pred('potion_contents', ids(f.potion)));
+  X('i_stored', X_ITEM, 'item', '마법이 부여된 책에 담긴 마법', [
+    F('enchant', '마법 부여', 'id', { placeholder: 'mending', list: 'enchantments', sample: 'mending' }),
+    F('level', '최소 레벨', 'min', { placeholder: '1' }),
+  ], (f) => pred('stored_enchantments', id(f.enchant) ? [nonEmpty({ enchantments: id(f.enchant), levels: min(f.level) })] : undefined));
+  X('i_custom', X_ITEM, 'item', '아이템의 사용자 지정 자료 (custom_data)', [
+    F('nbt', 'NBT', 'nbt', { placeholder: '{my_item:1b}', wide: true, sample: '{my_item:1b}', hint: '명령어나 플러그인으로 만든 특수 아이템을 가려낼 때 씁니다. 적은 값이 들어 있기만 하면 통과합니다.' }),
+  ], (f) => pred('custom_data', KINDS.nbt.to(f.nbt)));
+
+  // ── 플레이어 기준의 상대 위치, 확률, 점수 ──
+  const X_WORLD = '상대 위치·확률·점수';
+  X('w_offset', X_WORLD, 'world', '플레이어 기준 몇 칸 떨어진 곳의 블록 (상대 위치)', [
+    F('dx', 'x 로 몇 칸 (동 +, 서 −)', 'int', { placeholder: '0' }),
+    F('dy', 'y 로 몇 칸 (위 +, 아래 −)', 'int', { placeholder: '-1' }),
+    F('dz', 'z 로 몇 칸 (남 +, 북 −)', 'int', { placeholder: '0' }),
+    F('block', '그 자리의 블록', 'item', { placeholder: 'magma_block', list: 'blocks' }),
+    F('state', '그 블록의 상태 (선택)', 'states', { placeholder: 'lit=true', hint: STATE_HINT }),
+    F('fluid', '그 자리의 유체 (선택)', 'item', { placeholder: 'lava', list: 'fluids' }),
+  ], (f) => {
+    const predicate = nonEmpty({ block: nonEmpty({ blocks: ids(f.block), state: KINDS.states.to(f.state) }), fluid: nonEmpty({ fluids: ids(f.fluid) }) });
+    if (!predicate) return undefined;
+    return clean({ condition: 'minecraft:location_check', offsetX: num(f.dx) || undefined, offsetY: num(f.dy) || undefined, offsetZ: num(f.dz) || undefined, predicate: predicate });
+  });
+  X('w_chance', X_WORLD, 'world', '확률 (일정 확률로만 통과)', [
+    F('percent', '확률 (%)', 'int', { placeholder: '10' }),
+  ], (f) => { const n = num(f.percent); return n > 0 && n <= 100 ? { condition: 'minecraft:random_chance', chance: n / 100 } : undefined; });
+  X('w_score', X_WORLD, 'world', '스코어보드 점수', [
+    F('objective', '목표 이름', 'text', { placeholder: 'kills', sample: 'kills' }),
+    F('min', '최소 점수', 'int', { placeholder: '10' }),
+    F('max', '최대 점수', 'int', { placeholder: '' }),
+  ], (f) => { const o = KINDS.text.to(f.objective); const r = range(f.min, f.max); return o && r ? { condition: 'minecraft:entity_scores', entity: 'this', scores: { [o]: r } } : undefined; });
+  X('w_reference', X_WORLD, 'world', '조건 파일 참조 (predicate)', [
+    F('id', '조건 파일 id', 'id', { placeholder: 'mypack:is_raining', hint: '데이터팩의 predicate 폴더에 따로 만든 조건을 불러 씁니다.' }),
+  ], (f) => (id(f.id) ? { condition: 'minecraft:reference', name: id(f.id) } : undefined));
+
   /** 이 조건에서 추가 조건을 붙일 수 있는 자리들. */
   function slotsOf(preset) {
     if (!preset || preset.trigger === 'impossible') return { player: false, entity: [], item: [] };
@@ -637,7 +828,7 @@
     const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
     const out = Object.assign({}, a);
     for (const [k, v] of Object.entries(b)) {
-      if (k === 'tags' && Array.isArray(out[k]) && Array.isArray(v)) out[k] = out[k].concat(v); // 피해 종류는 여러 개를 함께 건다
+      if ((k === 'tags' || k === 'stats') && Array.isArray(out[k]) && Array.isArray(v)) out[k] = out[k].concat(v); // 피해 종류는 여러 개를 함께 건다
       else if (k === 'nbt' && typeof out[k] === 'string' && typeof v === 'string') out[k] = joinNbt(out[k], v); // NBT 도 이어 붙인다
       else out[k] = isObj(out[k]) && isObj(v) ? merge(out[k], v) : v;
     }

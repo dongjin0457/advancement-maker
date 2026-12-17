@@ -55,6 +55,7 @@
 
   /** ids.js 에 없는 짧은 목록들. */
   const SMALL_LISTS = {
+    fluids: ['water', 'flowing_water', 'lava', 'flowing_lava'],
     moves: ['walk', 'sprint', 'sneak', 'swim', 'fly', 'glide'],
     dimensions: ['overworld', 'the_nether', 'the_end'],
     gamemodes: ['survival', 'adventure', 'creative', 'spectator'],

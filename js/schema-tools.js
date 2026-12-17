@@ -245,7 +245,9 @@
       else if (key === 'type_specific' && isObj(v) && typeof v.type === 'string') {
         const rest = Object.assign({}, v);
         delete rest.type;
-        out['minecraft:type_specific/' + strip(v.type)] = rest;
+        // 26.2 에서 슬라임 조건의 이름이 바뀌었다.
+        const kind = strip(v.type) === 'slime' ? 'cube_mob' : strip(v.type);
+        out['minecraft:type_specific/' + kind] = rest;
       } else out[key.includes(':') ? key : 'minecraft:' + key] = v;
     }
     return out;
